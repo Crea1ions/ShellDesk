@@ -1,22 +1,269 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# ShellDesk
 
-# Run and deploy your AI Studio app
+**A desktop-like Linux-inspired environment running on Android.**
 
-This contains everything you need to run your app locally.
+ShellDesk aims to transform Android smartphones and tablets into versatile desktop environments, combining a multi-window interface, development tools, file management, networking utilities and AI integration.
 
-View your app in AI Studio: https://ai.studio/apps/30085508-658d-41a5-9faf-f4ca9b6b5910
+Designed for both touchscreens and external peripherals, ShellDesk provides a desktop-style experience on Android devices, including support for physical keyboards and mice.
 
-## Run Locally
+> **Status: Early development — V1**
+>
+> ShellDesk is an actively developed project. Features, interfaces and technical capabilities may change as development progresses.
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+---
 
+## Overview
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+ShellDesk brings a desktop-inspired workspace to Android, with an interface designed to reproduce some of the familiar concepts of a traditional Linux desktop environment.
+
+The application provides an internal window management system, a taskbar, an application menu and a collection of integrated tools.
+
+It is designed to work across different Android form factors, from smartphones to tablets, with support for external input devices.
+
+### Main Features
+
+#### Desktop Environment
+- Desktop-inspired user interface.
+- Taskbar and application launcher.
+- Internal application windows.
+- Window management: move, resize, minimize and maximize.
+- Multiple virtual desktops.
+- Touchscreen and mouse interaction.
+- Physical keyboard support.
+- Adaptive interface for different screen sizes.
+
+#### Terminal
+- Integrated command-line interface.
+- Android system shell integration.
+- Command history and interactive sessions.
+- Basic shell operations and command-line utilities.
+- Development and networking tools.
+
+#### File Manager
+- Integrated file browser.
+- File and directory management.
+- Copy, cut and paste operations.
+- Archive extraction.
+- Application-managed filesystem structure.
+
+#### Development Tools
+- Lightweight code editor.
+- Multi-tab editing.
+- Syntax-oriented editing features.
+- Search and Git integration.
+- Shell script support.
+- Git operations.
+
+#### Networking and Remote Access
+- SSH connectivity.
+- Remote server interaction.
+- VNC-related remote desktop functionality.
+- HTTP networking capabilities.
+
+Remote Linux environments can provide access to tools and applications that cannot run natively within Android's application sandbox.
+
+#### AI Integration
+- AI assistant interface.
+- External AI provider integration.
+- Experimental local AI inference capabilities.
+
+Local inference capabilities depend on the device hardware and the availability of compatible models.
+
+#### Additional Applications
+- Integrated web browser.
+- Text editor.
+- Image editor.
+- System information and monitoring.
+- Application settings and customization.
+
+---
+
+## Technical Architecture
+
+ShellDesk is developed natively for Android using Kotlin and modern Android development technologies.
+
+| Component | Technology |
+|---|---|
+| Programming language | Kotlin |
+| UI framework | Jetpack Compose |
+| Architecture | MVVM |
+| Build system | Gradle |
+| Database | Room |
+| Asynchronous operations | Kotlin Coroutines |
+| Networking | OkHttp |
+| SSH | JSch |
+| Git integration | JGit |
+| Archive handling | Apache Commons Compress, XZ and Zstandard |
+| Local AI | llama.cpp Android integration |
+
+The application follows Android platform restrictions and operates within the Android application sandbox.
+
+**Important:** ShellDesk is not a full Linux distribution, Android replacement or native Linux desktop compositor. Its desktop environment is implemented inside the Android application.
+
+The integrated terminal uses the Android system shell. Remote Linux environments can be accessed through networking and remote desktop technologies.
+
+---
+
+## Compatibility
+
+ShellDesk targets Android devices with different screen sizes and input configurations.
+
+| Requirement | Minimum / Target |
+|---|---|
+| Minimum Android version | Android 7.0 (API 24) |
+| Target Android version | Android 16 (API 36) |
+| Device types | Smartphones and tablets |
+| Touchscreen | Supported |
+| Physical keyboard | Supported |
+| External mouse | Supported |
+
+Initial testing has been performed on:
+- An Android smartphone.
+- Samsung Galaxy Tab A8.
+
+Both touchscreen interaction and external keyboard and mouse input have been tested successfully.
+
+Compatibility with other Android devices remains to be evaluated.
+
+---
+
+## Building from Source
+
+### Requirements
+
+To build ShellDesk locally, you need:
+
+- Linux, macOS or Windows with a suitable development environment.
+- JDK 17.
+- Android SDK.
+- Android SDK Platform 36.1.
+- Android Build Tools 36.0.0.
+- Internet connection for Gradle dependency resolution.
+
+Android Studio is optional. The project can be built directly from the command line using the included Gradle Wrapper.
+
+### Clone the Repository
+
+```bash
+git clone https://github.com/Crea1ions/ShellDesk.git
+cd ShellDesk
+```
+
+### Configure the Android SDK
+
+Make sure your Android SDK location is available through the `ANDROID_HOME` environment variable.
+
+For example, on Linux:
+
+```bash
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+```
+
+Install the required SDK components:
+
+```bash
+sdkmanager --install \
+  "platforms;android-36.1" \
+  "build-tools;36.0.0" \
+  "platform-tools"
+```
+
+### Build the Debug APK
+
+Make the Gradle Wrapper executable if necessary:
+
+```bash
+chmod +x gradlew
+```
+
+Build the application:
+
+```bash
+./gradlew assembleDebug
+```
+
+The generated APK will be available at:
+
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
+
+### Install on an Android Device
+
+Enable USB debugging on your Android device and connect it to your computer.
+
+Check the connection:
+
+```bash
+adb devices
+```
+
+Install ShellDesk:
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+---
+
+## Project Structure
+
+The project follows a modular Android application structure.
+
+```text
+ShellDesk/
+├── app/
+│   ├── src/
+│   │   └── main/
+│   │       ├── java/
+│   │       ├── res/
+│   │       └── AndroidManifest.xml
+│   └── build.gradle.kts
+├── gradle/
+│   └── wrapper/
+├── build.gradle.kts
+├── settings.gradle.kts
+├── gradle.properties
+└── README.md
+```
+
+The application source code contains the desktop interface, integrated applications, system interactions and supporting services.
+
+---
+
+## Roadmap
+
+ShellDesk is under active development. The following areas represent ongoing and planned improvements.
+
+- [ ] Improve desktop environment and window management.
+- [ ] Expand terminal capabilities and command-line utilities.
+- [ ] Improve file management and filesystem integration.
+- [ ] Expand code editor functionality.
+- [ ] Improve SSH and remote desktop integration.
+- [ ] Develop local AI inference capabilities.
+- [ ] Improve tablet and external peripheral support.
+- [ ] Optimize performance and memory consumption.
+- [ ] Improve application stability and Android compatibility.
+
+This roadmap is subject to change as development progresses.
+
+---
+
+## Development Status
+
+ShellDesk is currently an early-stage project.
+
+The first version has been successfully built and installed on physical Android devices, including a smartphone and a Samsung Galaxy Tab A8.
+
+Development is ongoing, and not all planned features should be considered complete or production-ready.
+
+---
+
+## License
+
+License information will be added.
+
+---
+
+**ShellDesk — Bringing a desktop-inspired experience to Android.**
