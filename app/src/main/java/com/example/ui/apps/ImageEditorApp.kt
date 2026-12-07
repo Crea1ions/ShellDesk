@@ -91,7 +91,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.model.DesktopWindow
 import com.example.model.LinuxFileNode
+import com.example.ui.components.ShellToolbarAction
+import com.example.ui.components.ShellWindowToolbar
+import com.example.ui.theme.LocalShellWindowMetrics
 import com.example.ui.theme.MintMonoFontFamily
+import com.example.ui.theme.ShellRadius
+import com.example.ui.theme.ShellTheme
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
 import kotlinx.coroutines.Dispatchers
@@ -270,123 +275,156 @@ fun ImageEditorApp(
     }
 
     val palette = listOf(
-        Color(0xFF87CF3E), Color.Black, Color.White, Color(0xFFE76F51),
+        MaterialTheme.colorScheme.primary, Color.Black, Color.White, Color(0xFFE76F51),
         Color(0xFF4EA8DE), Color(0xFFF4A261), Color(0xFF9B5DE5), Color(0xFFE63946)
     )
+    val tokens = ShellTheme.tokens
+    val metrics = LocalShellWindowMetrics.current
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF2B2D30))
+            .background(tokens.codeSurface)
     ) {
-        // Top GIMP Action Toolbar
-        Surface(color = Color(0xFF1F2124), modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                IconButton(onClick = {
-                    pushUndoSnapshot()
-                    currentFilePath = "$imagesDirVirtual/nouveau_${System.currentTimeMillis() % 10000}.png"
-                    applyBitmapChange(createBlankBitmap())
-                }) {
-                    Icon(Icons.Rounded.Create, contentDescription = "Nouveau canevas", tint = Color.White)
-                }
-                IconButton(onClick = {
-                    scope.launch {
-                        imageFilesInHome = rootfs.listDirectory(imagesDirVirtual, showHidden = false).filter {
-                            !it.isDirectory && (it.name.endsWith(".png", true) || it.name.endsWith(".jpg", true) || it.name.endsWith(".jpeg", true) || it.name.endsWith(".webp", true))
-                        }
-                        showOpenDialog = true
-                    }
-                }) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = "Ouvrir depuis ~/Images", tint = Color.White)
-                }
-                IconButton(onClick = {
-                    photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }, modifier = Modifier.testTag("gimp_import_photo_button")) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Importer une photo", tint = Color(0xFF87CF3E))
-                }
-                IconButton(
+        // Unified Responsive Toolbar
+        ShellWindowToolbar(
+            centerContent = {
+                Text(
+                    text = currentFilePath.substringAfterLast('/'),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            },
+            actions = listOf(
+                ShellToolbarAction(
+                    icon = Icons.AutoMirrored.Rounded.Undo,
+                    label = "Annuler",
                     onClick = {
                         if (undoStack.isNotEmpty()) {
                             val prev = undoStack.removeAt(undoStack.lastIndex)
                             applyBitmapChange(prev)
                         }
                     },
-                    enabled = undoStack.isNotEmpty()
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Annuler", tint = if (undoStack.isNotEmpty()) Color.White else Color.Gray)
-                }
-                Box {
-                    IconButton(onClick = { showFiltersMenu = true }) {
-                        Icon(Icons.Rounded.AutoFixHigh, contentDescription = "Filtres", tint = Color(0xFF4EA8DE))
-                    }
-                    DropdownMenu(expanded = showFiltersMenu, onDismissRequest = { showFiltersMenu = false }) {
-                        DropdownMenuItem(text = { Text("Niveaux de gris") }, onClick = {
-                            showFiltersMenu = false
-                            applyColorMatrixFilter(ColorMatrix().apply { setSaturation(0f) })
-                        })
-                        DropdownMenuItem(text = { Text("Négatif (Inverser)") }, onClick = {
-                            showFiltersMenu = false
-                            applyColorMatrixFilter(ColorMatrix(floatArrayOf(
-                                -1f, 0f, 0f, 0f, 255f,
-                                0f, -1f, 0f, 0f, 255f,
-                                0f, 0f, -1f, 0f, 255f,
-                                0f, 0f, 0f, 1f, 0f
-                            )))
-                        })
-                        DropdownMenuItem(text = { Text("Sépia") }, onClick = {
-                            showFiltersMenu = false
-                            applyColorMatrixFilter(ColorMatrix().apply {
-                                setSaturation(0f)
-                                postConcat(ColorMatrix().apply { setScale(1f, 0.92f, 0.78f, 1f) })
-                            })
-                        })
-                        DropdownMenuItem(text = { Text("Rotation 90° droite") }, onClick = {
-                            showFiltersMenu = false
-                            pushUndoSnapshot()
-                            val mat = Matrix().apply { postRotate(90f) }
-                            val rotated = Bitmap.createBitmap(currentBitmap, 0, 0, currentBitmap.width, currentBitmap.height, mat, true)
-                            applyBitmapChange(rotated.copy(Bitmap.Config.ARGB_8888, true))
-                        })
-                        DropdownMenuItem(text = { Text("Miroir horizontal") }, onClick = {
-                            showFiltersMenu = false
-                            pushUndoSnapshot()
-                            val mat = Matrix().apply { preScale(-1f, 1f) }
-                            val flipped = Bitmap.createBitmap(currentBitmap, 0, 0, currentBitmap.width, currentBitmap.height, mat, true)
-                            applyBitmapChange(flipped.copy(Bitmap.Config.ARGB_8888, true))
-                        })
-                    }
-                }
-                IconButton(onClick = {
+                    enabled = undoStack.isNotEmpty(),
+                    showInCompact = true
+                ),
+                ShellToolbarAction(
+                    icon = Icons.Rounded.AutoFixHigh,
+                    label = "Filtres",
+                    onClick = { showFiltersMenu = true },
+                    tint = Color(0xFF4EA8DE),
+                    showInCompact = true
+                ),
+                ShellToolbarAction(
+                    icon = Icons.Rounded.Save,
+                    label = "Enregistrer PNG/JPG",
+                    onClick = { showSaveDialog = true },
+                    tint = MaterialTheme.colorScheme.primary,
+                    testTag = "gimp_save_button",
+                    showInCompact = true
+                ),
+                ShellToolbarAction(
+                    icon = Icons.Rounded.Create,
+                    label = "Nouveau canevas",
+                    onClick = {
+                        pushUndoSnapshot()
+                        currentFilePath = "$imagesDirVirtual/nouveau_${System.currentTimeMillis() % 10000}.png"
+                        applyBitmapChange(createBlankBitmap())
+                    },
+                    showInCompact = false
+                ),
+                ShellToolbarAction(
+                    icon = Icons.Rounded.FolderOpen,
+                    label = "Ouvrir depuis ~/Images",
+                    onClick = {
+                        scope.launch {
+                            imageFilesInHome = rootfs.listDirectory(imagesDirVirtual, showHidden = false).filter {
+                                !it.isDirectory && (it.name.endsWith(".png", true) || it.name.endsWith(".jpg", true) || it.name.endsWith(".jpeg", true) || it.name.endsWith(".webp", true))
+                            }
+                            showOpenDialog = true
+                        }
+                    },
+                    showInCompact = false
+                ),
+                ShellToolbarAction(
+                    icon = Icons.Rounded.AddPhotoAlternate,
+                    label = "Importer une photo",
+                    onClick = {
+                        photoPickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    tint = MaterialTheme.colorScheme.primary,
+                    testTag = "gimp_import_photo_button",
+                    showInCompact = false
+                ),
+                ShellToolbarAction(
+                    icon = Icons.Rounded.RotateRight,
+                    label = "Pivoter 90°",
+                    onClick = {
+                        pushUndoSnapshot()
+                        val mat = Matrix().apply { postRotate(90f) }
+                        val rotated = Bitmap.createBitmap(currentBitmap, 0, 0, currentBitmap.width, currentBitmap.height, mat, true)
+                        applyBitmapChange(rotated.copy(Bitmap.Config.ARGB_8888, true))
+                    },
+                    showInCompact = false
+                ),
+                ShellToolbarAction(
+                    icon = Icons.Rounded.Flip,
+                    label = "Miroir horizontal",
+                    onClick = {
+                        pushUndoSnapshot()
+                        val mat = Matrix().apply { preScale(-1f, 1f) }
+                        val flipped = Bitmap.createBitmap(currentBitmap, 0, 0, currentBitmap.width, currentBitmap.height, mat, true)
+                        applyBitmapChange(flipped.copy(Bitmap.Config.ARGB_8888, true))
+                    },
+                    showInCompact = false
+                )
+            )
+        )
+
+        Box(modifier = Modifier.fillMaxWidth()) {
+            DropdownMenu(expanded = showFiltersMenu, onDismissRequest = { showFiltersMenu = false }) {
+                DropdownMenuItem(text = { Text("Niveaux de gris") }, onClick = {
+                    showFiltersMenu = false
+                    applyColorMatrixFilter(ColorMatrix().apply { setSaturation(0f) })
+                })
+                DropdownMenuItem(text = { Text("Négatif (Inverser)") }, onClick = {
+                    showFiltersMenu = false
+                    applyColorMatrixFilter(ColorMatrix(floatArrayOf(
+                        -1f, 0f, 0f, 0f, 255f,
+                        0f, -1f, 0f, 0f, 255f,
+                        0f, 0f, -1f, 0f, 255f,
+                        0f, 0f, 0f, 1f, 0f
+                    )))
+                })
+                DropdownMenuItem(text = { Text("Sépia") }, onClick = {
+                    showFiltersMenu = false
+                    applyColorMatrixFilter(ColorMatrix().apply {
+                        setSaturation(0f)
+                        postConcat(ColorMatrix().apply { setScale(1f, 0.92f, 0.78f, 1f) })
+                    })
+                })
+                DropdownMenuItem(text = { Text("Rotation 90° droite") }, onClick = {
+                    showFiltersMenu = false
                     pushUndoSnapshot()
                     val mat = Matrix().apply { postRotate(90f) }
                     val rotated = Bitmap.createBitmap(currentBitmap, 0, 0, currentBitmap.width, currentBitmap.height, mat, true)
                     applyBitmapChange(rotated.copy(Bitmap.Config.ARGB_8888, true))
-                }) {
-                    Icon(Icons.Rounded.RotateRight, contentDescription = "Pivoter 90°", tint = Color.White)
-                }
-                IconButton(onClick = {
+                })
+                DropdownMenuItem(text = { Text("Miroir horizontal") }, onClick = {
+                    showFiltersMenu = false
                     pushUndoSnapshot()
                     val mat = Matrix().apply { preScale(-1f, 1f) }
                     val flipped = Bitmap.createBitmap(currentBitmap, 0, 0, currentBitmap.width, currentBitmap.height, mat, true)
                     applyBitmapChange(flipped.copy(Bitmap.Config.ARGB_8888, true))
-                }) {
-                    Icon(Icons.Rounded.Flip, contentDescription = "Miroir horizontal", tint = Color.White)
-                }
-                IconButton(onClick = { showSaveDialog = true }, modifier = Modifier.testTag("gimp_save_button")) {
-                    Icon(Icons.Rounded.Save, contentDescription = "Enregistrer PNG/JPG", tint = Color(0xFFF4A261))
-                }
+                })
             }
         }
 
-        // Tools + Swatches Bar
-        Surface(color = Color(0xFF242629), modifier = Modifier.fillMaxWidth()) {
+        // Tools + Swatches Bar (compacts on tight height)
+        Surface(color = tokens.toolbarSurface, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -405,49 +443,53 @@ fun ImageEditorApp(
                         val selected = activeTool == tool
                         Surface(
                             onClick = { activeTool = tool },
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (selected) Color(0xFF87CF3E).copy(alpha = 0.25f) else Color(0xFF323539),
-                            border = if (selected) BorderStroke(1.dp, Color(0xFF87CF3E)) else null
+                            shape = RoundedCornerShape(ShellRadius.xs),
+                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else tokens.hairlineBorder.let { BorderStroke(0.5.dp, it) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(toolIcons[tool]!!, contentDescription = tool.label, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(tool.label, style = MaterialTheme.typography.labelSmall, color = Color.White)
+                                Icon(toolIcons[tool]!!, contentDescription = tool.label, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
+                                if (!metrics.isCompact) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(tool.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
+                                }
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     palette.forEach { color ->
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(22.dp)
                                 .clip(CircleShape)
                                 .background(color)
                                 .border(
                                     width = if (selectedColor == color) 2.5.dp else 1.dp,
-                                    color = if (selectedColor == color) Color(0xFF87CF3E) else Color.Gray,
+                                    color = if (selectedColor == color) MaterialTheme.colorScheme.primary else tokens.hairlineBorder,
                                     shape = CircleShape
                                 )
                                 .clickable { selectedColor = color }
                         )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Épaisseur : ${brushSizePx.toInt()} px",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
-                        color = Color(0xFFCCCCCC)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Slider(
-                        value = brushSizePx,
-                        onValueChange = { brushSizePx = it },
-                        valueRange = 2f..42f,
-                        modifier = Modifier.weight(1f).height(26.dp)
-                    )
+                if (!metrics.isTightHeight) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Épaisseur : ${brushSizePx.toInt()} px",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Slider(
+                            value = brushSizePx,
+                            onValueChange = { brushSizePx = it },
+                            valueRange = 2f..42f,
+                            modifier = Modifier.weight(1f).height(24.dp)
+                        )
+                    }
                 }
             }
         }
@@ -587,22 +629,28 @@ fun ImageEditorApp(
             }
         }
 
-        // Bottom GIMP Status Bar
-        Surface(color = Color(0xFF1F2124), modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = currentFilePath.substringAfterLast('/'),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
-                    color = Color(0xFFD0D0D0)
-                )
-                Text(
-                    text = "${currentBitmap.width}×${currentBitmap.height} px • ${activeTool.label}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
-                    color = Color(0xFF87CF3E)
-                )
+        // Bottom Status Bar
+        Surface(color = tokens.toolbarSurface, modifier = Modifier.fillMaxWidth()) {
+            Column {
+                androidx.compose.material3.HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = currentFilePath.substringAfterLast('/'),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "${currentBitmap.width}×${currentBitmap.height} px • ${activeTool.label}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }

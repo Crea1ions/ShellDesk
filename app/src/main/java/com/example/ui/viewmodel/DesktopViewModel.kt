@@ -37,6 +37,9 @@ import com.example.model.TerminalLine
 import com.example.model.TerminalLineType
 import com.example.model.WallpaperPreset
 import com.example.model.WindowStateMode
+import com.example.model.minWindowHeightDp
+import com.example.model.minWindowWidthDp
+import com.example.model.supportsMultipleWindows
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +57,30 @@ data class SoftwareFilterState(
     val section: String = "Toutes",
     val onlyInstalled: Boolean = false,
     val onlyCompatible: Boolean = true
+)
+
+data class FileManagerWindowState(
+    val currentPath: String = "/home/mint",
+    val nodes: List<LinuxFileNode> = emptyList(),
+    val showHiddenFiles: Boolean = false,
+    val gridView: Boolean = false,
+    val searchQuery: String = "",
+    val searchResults: List<LinuxFileNode> = emptyList(),
+    val isSearchActive: Boolean = false
+)
+
+data class EditorWindowState(
+    val filePath: String = "/home/mint/Documents/Guide_ShellDesk.md",
+    val content: String = "",
+    val dirty: Boolean = false
+)
+
+data class TerminalWindowState(
+    val lines: List<TerminalLine> = emptyList(),
+    val cwd: String = "/home/mint",
+    val isSessionActive: Boolean = false,
+    val isBusy: Boolean = false,
+    val exitCode: Int = 0
 )
 
 data class DesktopUiState(
@@ -81,6 +108,8 @@ data class DesktopUiState(
     val networkStatus: NetworkStatusInfo = NetworkStatusInfo(),
     val availableWidthDp: Float = 400f,
     val availableHeightDp: Float = 800f,
+    val stageWidthDp: Float = 342f,
+    val stageHeightDp: Float = 740f,
     val resolvedDisplayMode: ResolvedDisplayMode = ResolvedDisplayMode.SMARTPHONE,
     val windows: List<DesktopWindow> = emptyList(),
     val activeWindowId: String? = null,
@@ -94,7 +123,7 @@ data class DesktopUiState(
     val isSidebarExpanded: Boolean = false,
     val notifications: List<DesktopNotification> = emptyList(),
     val desktopFiles: List<LinuxFileNode> = emptyList(),
-    // Real Terminal state
+    // Real Terminal state (active/default + per-window map)
     val terminalLines: List<TerminalLine> = emptyList(),
     val terminalCwd: String = "/home/mint",
     val terminalPhysicalHome: String = "",
@@ -102,19 +131,22 @@ data class DesktopUiState(
     val isTerminalSessionActive: Boolean = false,
     val isTerminalBusy: Boolean = false,
     val terminalExitCode: Int = 0,
-    // File manager (Nemo) state
+    val terminalWindowStates: Map<String, TerminalWindowState> = emptyMap(),
+    // File manager state (active/default + per-window map)
     val fileBrowserPath: String = "/home/mint",
     val fileNodes: List<LinuxFileNode> = emptyList(),
     val showHiddenFiles: Boolean = false,
     val fileGridView: Boolean = false,
     val fileSearchQuery: String = "",
     val fileSearchResults: List<LinuxFileNode> = emptyList(),
+    val fileWindowStates: Map<String, FileManagerWindowState> = emptyMap(),
     val clipboardPath: String? = null,
     val clipboardIsCut: Boolean = false,
-    // Text editor (Xed) state
+    // Text editor state (active/default + per-window map)
     val editorFilePath: String = "/home/mint/Documents/Guide_ShellDesk.md",
     val editorContent: String = "",
     val editorDirty: Boolean = false,
+    val editorWindowStates: Map<String, EditorWindowState> = emptyMap(),
     // Browser state
     val browserUrl: String = "about:home",
     // Storage breakdown
@@ -130,7 +162,152 @@ data class DesktopUiState(
     val telemetryHistory: List<Int> = listOf(10, 12, 11, 14, 13, 12),
     val realProcesses: List<String> = emptyList(),
     val snackbarMessage: String? = null
-)
+) {
+    fun fileStateFor(windowId: String): FileManagerWindowState {
+        return fileWindowStates[windowId] ?: FileManagerWindowState(
+            currentPath = fileBrowserPath,
+            nodes = fileNodes,
+            showHiddenFiles = showHiddenFiles,
+            gridView = fileGridView,
+            searchQuery = fileSearchQuery,
+            searchResults = fileSearchResults,
+            isSearchActive = fileSearchQuery.isNotBlank()
+        )
+    }
+
+    fun editorStateFor(windowId: String): EditorWindowState {
+        return editorWindowStates[windowId] ?: EditorWindowState(
+            filePath = editorFilePath,
+            content = editorContent,
+            dirty = editorDirty
+        )
+    }
+
+    fun terminalStateFor(windowId: String): TerminalWindowState {
+        return terminalWindowStates[windowId] ?: TerminalWindowState(
+            lines = terminalLines,
+            cwd = terminalCwd,
+            isSessionActive = isTerminalSessionActive,
+            isBusy = isTerminalBusy,
+            exitCode = terminalExitCode
+        )
+    }
+}
+
+object DesktopWindowManager {
+
+    data class TransitionResult(
+        val windows: List<DesktopWindow>,
+        val activeWindowId: String?,
+        val nextZIndex: Int
+    )
+
+    fun clampWindowToStage(
+        window: DesktopWindow,
+        stageWidthDp: Float,
+        stageHeightDp: Float
+    ): DesktopWindow {
+        if (window.stateMode != WindowStateMode.NORMAL) return window
+        val maxW = (stageWidthDp - 4f).coerceAtLeast(180f)
+        val maxH = (stageHeightDp - 4f).coerceAtLeast(140f)
+        val minW = window.minWidthDp.coerceAtMost(maxW)
+        val minH = window.minHeightDp.coerceAtMost(maxH)
+        val w = window.widthDp.coerceIn(minW, maxW)
+        val h = window.heightDp.coerceIn(minH, maxH)
+        val x = window.xDp.coerceIn(0f, (stageWidthDp - w).coerceAtLeast(0f))
+        val y = window.yDp.coerceIn(0f, (stageHeightDp - h).coerceAtLeast(0f))
+        return window.copy(xDp = x, yDp = y, widthDp = w, heightDp = h)
+    }
+
+    fun selectOrToggleWindow(
+        windows: List<DesktopWindow>,
+        activeWindowId: String?,
+        currentWorkspace: Int,
+        windowId: String,
+        currentZSeed: Int,
+        isCompactViewport: Boolean
+    ): TransitionResult {
+        val target = windows.firstOrNull { it.id == windowId }
+            ?: return TransitionResult(windows, activeWindowId, currentZSeed)
+        return if (target.id == activeWindowId && target.stateMode != WindowStateMode.MINIMIZED) {
+            minimizeWindow(windows, currentWorkspace, windowId, currentZSeed)
+        } else {
+            focusWindow(windows, activeWindowId, windowId, currentZSeed, isCompactViewport)
+        }
+    }
+
+    fun focusWindow(
+        windows: List<DesktopWindow>,
+        activeWindowId: String?,
+        windowId: String,
+        currentZSeed: Int,
+        isCompactViewport: Boolean
+    ): TransitionResult {
+        val targetWin = windows.firstOrNull { it.id == windowId }
+            ?: return TransitionResult(windows, activeWindowId, currentZSeed)
+        val maxZ = windows.maxOfOrNull { it.zIndex } ?: currentZSeed
+        val elevatedZ = maxZ.coerceAtLeast(currentZSeed) + 1
+
+        val updated = windows.map { w ->
+            if (w.id == windowId) {
+                val restoredMode = if (w.stateMode == WindowStateMode.MINIMIZED) {
+                    if (w.wasMaximizedBeforeMinimize || isCompactViewport) {
+                        WindowStateMode.MAXIMIZED
+                    } else {
+                        WindowStateMode.NORMAL
+                    }
+                } else {
+                    w.stateMode
+                }
+                w.copy(
+                    zIndex = elevatedZ,
+                    stateMode = restoredMode,
+                    wasMaximizedBeforeMinimize = false
+                )
+            } else w
+        }
+        return TransitionResult(updated, windowId, elevatedZ)
+    }
+
+    fun minimizeWindow(
+        windows: List<DesktopWindow>,
+        currentWorkspace: Int,
+        windowId: String,
+        currentZSeed: Int
+    ): TransitionResult {
+        val updated = windows.map { w ->
+            if (w.id == windowId) {
+                w.copy(
+                    stateMode = WindowStateMode.MINIMIZED,
+                    wasMaximizedBeforeMinimize = w.stateMode == WindowStateMode.MAXIMIZED
+                )
+            } else w
+        }
+        val nextActive = updated
+            .filter { it.workspace == currentWorkspace && it.stateMode != WindowStateMode.MINIMIZED }
+            .maxByOrNull { it.zIndex }?.id
+        return TransitionResult(updated, nextActive, currentZSeed)
+    }
+
+    fun toggleMaximizeWindow(
+        windows: List<DesktopWindow>,
+        windowId: String,
+        currentZSeed: Int,
+        stageWidthDp: Float,
+        stageHeightDp: Float
+    ): TransitionResult {
+        val elevatedZ = (windows.maxOfOrNull { it.zIndex } ?: currentZSeed).coerceAtLeast(currentZSeed) + 1
+        val updated = windows.map { w ->
+            if (w.id == windowId) {
+                val nextMode = if (w.stateMode == WindowStateMode.MAXIMIZED) WindowStateMode.NORMAL else WindowStateMode.MAXIMIZED
+                val candidate = w.copy(stateMode = nextMode, zIndex = elevatedZ, wasMaximizedBeforeMinimize = false)
+                if (nextMode == WindowStateMode.NORMAL) clampWindowToStage(candidate, stageWidthDp, stageHeightDp)
+                else candidate
+            } else w
+        }
+        return TransitionResult(updated, windowId, elevatedZ)
+    }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DesktopViewModel(application: Application) : AndroidViewModel(application) {
@@ -139,7 +316,8 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     private val rootfs = DebianRootfsRepository(application)
     private val telemetryProvider = SystemTelemetryProvider(application)
     val repository = MintRepository(database, rootfs, telemetryProvider)
-    private val shellEngine = ShellEngine(repository)
+    private val terminalEngines = mutableMapOf<String, ShellEngine>()
+    private val terminalWatchersStarted = mutableSetOf<String>()
 
     private val filterFlow = MutableStateFlow(SoftwareFilterState())
 
@@ -149,23 +327,52 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     private var nextZIndex = 10
 
     init {
-        attachShellCallbacks()
+        getOrCreateTerminalEngine(DEFAULT_TERMINAL_KEY)
         bootstrap()
     }
 
-    private fun attachShellCallbacks() {
-        shellEngine.attachCallbacks(
+    private fun getOrCreateTerminalEngine(windowKey: String): ShellEngine {
+        val existing = terminalEngines[windowKey]
+        if (existing != null) return existing
+        val engine = ShellEngine(repository)
+        engine.attachCallbacks(
             ShellSessionCallbacks(
                 onAppendLine = { line ->
                     _uiState.update { state ->
-                        state.copy(terminalLines = (state.terminalLines + line).takeLast(600))
+                        val prev = state.terminalWindowStates[windowKey] ?: TerminalWindowState(
+                            lines = state.terminalLines,
+                            cwd = state.terminalCwd
+                        )
+                        val updatedLines = (prev.lines + line).takeLast(600)
+                        val nextMap = state.terminalWindowStates + (windowKey to prev.copy(lines = updatedLines))
+                        val isMirror = shouldMirrorTerminal(state, windowKey)
+                        state.copy(
+                            terminalWindowStates = nextMap,
+                            terminalLines = if (isMirror) updatedLines else state.terminalLines
+                        )
                     }
                 },
                 onClearScreen = {
-                    _uiState.update { it.copy(terminalLines = emptyList()) }
+                    _uiState.update { state ->
+                        val prev = state.terminalWindowStates[windowKey] ?: TerminalWindowState(cwd = state.terminalCwd)
+                        val nextMap = state.terminalWindowStates + (windowKey to prev.copy(lines = emptyList()))
+                        val isMirror = shouldMirrorTerminal(state, windowKey)
+                        state.copy(
+                            terminalWindowStates = nextMap,
+                            terminalLines = if (isMirror) emptyList() else state.terminalLines
+                        )
+                    }
                 },
                 onCwdChanged = { newCwd ->
-                    _uiState.update { it.copy(terminalCwd = newCwd) }
+                    _uiState.update { state ->
+                        val prev = state.terminalWindowStates[windowKey] ?: TerminalWindowState(lines = state.terminalLines)
+                        val nextMap = state.terminalWindowStates + (windowKey to prev.copy(cwd = newCwd))
+                        val isMirror = shouldMirrorTerminal(state, windowKey)
+                        state.copy(
+                            terminalWindowStates = nextMap,
+                            terminalCwd = if (isMirror) newCwd else state.terminalCwd
+                        )
+                    }
                 },
                 onOpenApp = { appId, path ->
                     viewModelScope.launch { openApp(appId, path) }
@@ -177,31 +384,100 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                     }
                 },
                 onExitTerminal = {
-                    closeTerminalWindows()
+                    if (windowKey == DEFAULT_TERMINAL_KEY) closeTerminalWindows()
+                    else closeWindow(windowKey)
                 }
             )
         )
+        terminalEngines[windowKey] = engine
+        if (terminalWatchersStarted.add(windowKey)) {
+            viewModelScope.launch {
+                engine.isSessionActive.collectLatest { active ->
+                    _uiState.update { state ->
+                        val prev = state.terminalWindowStates[windowKey] ?: TerminalWindowState(
+                            lines = state.terminalLines,
+                            cwd = state.terminalCwd
+                        )
+                        val nextMap = state.terminalWindowStates + (windowKey to prev.copy(isSessionActive = active))
+                        val isMirror = shouldMirrorTerminal(state, windowKey)
+                        state.copy(
+                            terminalWindowStates = nextMap,
+                            isTerminalSessionActive = if (isMirror) active else state.isTerminalSessionActive
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                engine.isCommandRunning.collectLatest { busy ->
+                    _uiState.update { state ->
+                        val prev = state.terminalWindowStates[windowKey] ?: TerminalWindowState(
+                            lines = state.terminalLines,
+                            cwd = state.terminalCwd
+                        )
+                        val nextMap = state.terminalWindowStates + (windowKey to prev.copy(isBusy = busy))
+                        val isMirror = shouldMirrorTerminal(state, windowKey)
+                        state.copy(
+                            terminalWindowStates = nextMap,
+                            isTerminalBusy = if (isMirror) busy else state.isTerminalBusy
+                        )
+                    }
+                }
+            }
+            viewModelScope.launch {
+                engine.lastExitCode.collectLatest { code ->
+                    _uiState.update { state ->
+                        val prev = state.terminalWindowStates[windowKey] ?: TerminalWindowState(
+                            lines = state.terminalLines,
+                            cwd = state.terminalCwd
+                        )
+                        val nextMap = state.terminalWindowStates + (windowKey to prev.copy(exitCode = code))
+                        val isMirror = shouldMirrorTerminal(state, windowKey)
+                        state.copy(
+                            terminalWindowStates = nextMap,
+                            terminalExitCode = if (isMirror) code else state.terminalExitCode
+                        )
+                    }
+                }
+            }
+        }
+        return engine
+    }
+
+    private fun shouldMirrorTerminal(state: DesktopUiState, windowKey: String): Boolean {
+        val activeWin = state.windows.firstOrNull { it.id == state.activeWindowId && it.appId == MintAppId.TERMINAL }
+        if (activeWin != null) return activeWin.id == windowKey
+        val firstTerm = state.windows.firstOrNull { it.appId == MintAppId.TERMINAL }
+        return if (firstTerm != null) firstTerm.id == windowKey else windowKey == DEFAULT_TERMINAL_KEY
+    }
+
+    private fun resolveTerminalKey(windowId: String?): String {
+        if (!windowId.isNullOrBlank()) return windowId
+        val state = _uiState.value
+        val activeTerm = state.windows.firstOrNull { it.id == state.activeWindowId && it.appId == MintAppId.TERMINAL }
+        if (activeTerm != null) return activeTerm.id
+        val anyTerm = state.windows.firstOrNull { it.appId == MintAppId.TERMINAL }
+        return anyTerm?.id ?: DEFAULT_TERMINAL_KEY
+    }
+
+    private fun resolveFileWindowId(windowId: String?): String? {
+        if (!windowId.isNullOrBlank()) return windowId
+        val state = _uiState.value
+        val activeFiles = state.windows.firstOrNull { it.id == state.activeWindowId && it.appId == MintAppId.FILES }
+        if (activeFiles != null) return activeFiles.id
+        return state.windows.firstOrNull { it.appId == MintAppId.FILES }?.id
+    }
+
+    private fun resolveEditorWindowId(windowId: String?): String? {
+        if (!windowId.isNullOrBlank()) return windowId
+        val state = _uiState.value
+        val activeEd = state.windows.firstOrNull { it.id == state.activeWindowId && it.appId == MintAppId.EDITOR }
+        if (activeEd != null) return activeEd.id
+        return state.windows.firstOrNull { it.appId == MintAppId.EDITOR }?.id
     }
 
     private fun bootstrap() {
         viewModelScope.launch {
             repository.initializeIfNeeded()
-
-            launch {
-                shellEngine.isSessionActive.collectLatest { active ->
-                    _uiState.update { it.copy(isTerminalSessionActive = active) }
-                }
-            }
-            launch {
-                shellEngine.isCommandRunning.collectLatest { busy ->
-                    _uiState.update { it.copy(isTerminalBusy = busy) }
-                }
-            }
-            launch {
-                shellEngine.lastExitCode.collectLatest { code ->
-                    _uiState.update { it.copy(terminalExitCode = code) }
-                }
-            }
             launch {
                 repository.aptSyncStatus.collectLatest { sync ->
                     _uiState.update { it.copy(aptSyncStatus = sync) }
@@ -254,15 +530,28 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                         val switchedUser = _uiState.value.activeProfile.username != profile.username || _uiState.value.terminalLines.isEmpty()
 
                         if (switchedUser && _uiState.value.windows.any { it.appId == MintAppId.TERMINAL }) {
-                            shellEngine.startOrResetSession(
-                                username = profile.username,
-                                stackConfig = _uiState.value.stackConfig
-                            )
+                            _uiState.value.windows.filter { it.appId == MintAppId.TERMINAL }.forEach { win ->
+                                getOrCreateTerminalEngine(win.id).startOrResetSession(
+                                    username = profile.username,
+                                    stackConfig = _uiState.value.stackConfig
+                                )
+                            }
                         } else if (switchedUser && _uiState.value.activeProfile.username != profile.username) {
-                            shellEngine.closeSession()
+                            terminalEngines.values.forEach { it.closeSession() }
                         }
 
                         _uiState.update { current ->
+                            val welcome = buildWelcomeTerminalLines(physicalHome)
+                            val updatedTermStates = if (switchedUser) {
+                                current.terminalWindowStates.mapValues { (_, ts) ->
+                                    ts.copy(lines = welcome, cwd = physicalHome, isBusy = false, exitCode = 0)
+                                }
+                            } else current.terminalWindowStates
+                            val updatedFileStates = if (current.activeProfile.username != profile.username) {
+                                current.fileWindowStates.mapValues { (_, fs) ->
+                                    fs.copy(currentPath = homePath, searchQuery = "", searchResults = emptyList(), isSearchActive = false)
+                                }
+                            } else current.fileWindowStates
                             current.copy(
                                 isReady = true,
                                 activeProfile = profile,
@@ -270,7 +559,9 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                                 terminalCwd = if (switchedUser) physicalHome else current.terminalCwd,
                                 terminalHistory = history,
                                 fileBrowserPath = if (current.activeProfile.username != profile.username) homePath else current.fileBrowserPath,
-                                terminalLines = if (switchedUser) buildWelcomeTerminalLines(physicalHome) else current.terminalLines
+                                terminalLines = if (switchedUser) welcome else current.terminalLines,
+                                terminalWindowStates = updatedTermStates,
+                                fileWindowStates = updatedFileStates
                             )
                         }
                         refreshFiles()
@@ -397,6 +688,26 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateStageViewport(widthDp: Float, heightDp: Float) {
+        if (widthDp <= 0f || heightDp <= 0f) return
+        _uiState.update { state ->
+            val clampedWindows = state.windows.map { w ->
+                clampWindowToStage(w, widthDp, heightDp)
+            }
+            state.copy(
+                stageWidthDp = widthDp,
+                stageHeightDp = heightDp,
+                windows = clampedWindows
+            )
+        }
+    }
+
+    private fun clampWindowToStage(
+        window: DesktopWindow,
+        stageWidthDp: Float,
+        stageHeightDp: Float
+    ): DesktopWindow = DesktopWindowManager.clampWindowToStage(window, stageWidthDp, stageHeightDp)
+
     private fun computeResolvedMode(
         preferred: DisplayMode,
         widthDp: Float,
@@ -513,41 +824,63 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         showSnackbar("Fenêtre déplacée vers l'espace $targetWs")
     }
 
-    fun openApp(appId: MintAppId, targetPath: String? = null) {
+    fun openNewWindow(appId: MintAppId, targetPath: String? = null) {
+        openApp(appId = appId, targetPath = targetPath, forceNewWindow = true)
+    }
+
+    fun openApp(appId: MintAppId, targetPath: String? = null, forceNewWindow: Boolean = false) {
         val state = _uiState.value
-        if (appId == MintAppId.FILES && targetPath != null) {
-            navigateFiles(targetPath)
-        }
-        if (appId == MintAppId.EDITOR && targetPath != null) {
-            openFileInEditor(targetPath, launchWindow = false)
-        }
-        if (appId == MintAppId.BROWSER && targetPath != null) {
-            _uiState.update { it.copy(browserUrl = targetPath) }
-        }
+        val allowNew = appId.supportsMultipleWindows() && (
+            forceNewWindow ||
+                (targetPath != null && state.windows.any { it.appId == appId })
+            )
+        val existing = if (allowNew) null else state.windows.firstOrNull { it.appId == appId }
 
-        if (appId == MintAppId.TERMINAL && !shellEngine.isSessionAlive()) {
-            val physicalTarget = targetPath?.let { repository.resolvePhysicalFile(it)?.absolutePath }
-            viewModelScope.launch {
-                shellEngine.startOrResetSession(
-                    username = state.activeProfile.username,
-                    stackConfig = state.stackConfig,
-                    initialCwd = physicalTarget
-                )
-            }
-        }
-
-        val existing = state.windows.firstOrNull { it.appId == appId }
         if (existing != null) {
-            nextZIndex += 1
+            if (appId == MintAppId.FILES && targetPath != null) {
+                navigateFiles(targetPath, windowId = existing.id)
+            }
+            if (appId == MintAppId.EDITOR && targetPath != null) {
+                openFileInEditor(targetPath, launchWindow = false, windowId = existing.id)
+            }
+            if (appId == MintAppId.BROWSER && targetPath != null) {
+                _uiState.update { it.copy(browserUrl = targetPath) }
+            }
+            if (appId == MintAppId.TERMINAL) {
+                val engine = getOrCreateTerminalEngine(existing.id)
+                if (!engine.isSessionAlive()) {
+                    val physicalTarget = targetPath?.let { repository.resolvePhysicalFile(it)?.absolutePath }
+                    viewModelScope.launch {
+                        engine.startOrResetSession(
+                            username = state.activeProfile.username,
+                            stackConfig = state.stackConfig,
+                            initialCwd = physicalTarget
+                        )
+                    }
+                }
+            }
             _uiState.update { current ->
+                val maxZ = (current.windows.maxOfOrNull { it.zIndex } ?: nextZIndex).coerceAtLeast(nextZIndex)
+                nextZIndex = maxZ + 1
+                val targetStateMode = if (existing.stateMode == WindowStateMode.MINIMIZED) {
+                    if (existing.wasMaximizedBeforeMinimize ||
+                        (current.resolvedDisplayMode == ResolvedDisplayMode.SMARTPHONE && current.availableWidthDp < 600f)
+                    ) {
+                        WindowStateMode.MAXIMIZED
+                    } else {
+                        WindowStateMode.NORMAL
+                    }
+                } else existing.stateMode
+
                 current.copy(
                     windows = current.windows.map { w ->
                         if (w.id == existing.id) {
                             w.copy(
-                                stateMode = if (w.stateMode == WindowStateMode.MINIMIZED) WindowStateMode.NORMAL else w.stateMode,
+                                stateMode = targetStateMode,
                                 zIndex = nextZIndex,
                                 workspace = current.currentWorkspace,
-                                targetPath = targetPath ?: w.targetPath
+                                targetPath = targetPath ?: w.targetPath,
+                                wasMaximizedBeforeMinimize = false
                             )
                         } else w
                     },
@@ -560,86 +893,235 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
 
         nextZIndex += 1
-        val offsetStep = (state.windows.size % 5) * 18f
-        val maxW = (state.availableWidthDp - 16f).coerceAtLeast(280f)
-        val maxH = (state.availableHeightDp - 110f).coerceAtLeast(240f)
+        val newWindowId = UUID.randomUUID().toString()
+        val stageW = state.stageWidthDp.coerceAtLeast(280f)
+        val stageH = state.stageHeightDp.coerceAtLeast(220f)
+        val offsetStep = (state.windows.count { it.workspace == state.currentWorkspace } % 5) * 18f
         val desiredW = when (appId) {
-            MintAppId.FILES, MintAppId.SOFTWARE, MintAppId.BROWSER, MintAppId.CODE_IDE, MintAppId.IMAGE_EDITOR -> 640f
-            MintAppId.TERMINAL, MintAppId.EDITOR, MintAppId.ADMIN, MintAppId.OLLAMA_CODEX -> 560f
+            MintAppId.FILES, MintAppId.SOFTWARE, MintAppId.BROWSER, MintAppId.CODE_IDE, MintAppId.IMAGE_EDITOR -> 680f
+            MintAppId.TERMINAL, MintAppId.EDITOR, MintAppId.ADMIN, MintAppId.OLLAMA_CODEX, MintAppId.REMOTE_DESKTOP -> 580f
             else -> 520f
         }
-        val defaultW = desiredW.coerceAtMost(maxW * 0.94f).coerceAtLeast(280f)
-        val defaultH = 440f.coerceAtMost(maxH * 0.84f).coerceAtLeast(240f)
+        val minW = appId.minWindowWidthDp().coerceAtMost((stageW - 8f).coerceAtLeast(180f))
+        val minH = appId.minWindowHeightDp().coerceAtMost((stageH - 8f).coerceAtLeast(140f))
+        val defaultW = desiredW.coerceAtMost((stageW - 16f).coerceAtLeast(minW)).coerceAtLeast(minW)
+        val defaultH = 460f.coerceAtMost((stageH - 16f).coerceAtLeast(minH)).coerceAtLeast(minH)
 
-        val initX = (14f + offsetStep).coerceIn(4f, (state.availableWidthDp - defaultW - 4f).coerceAtLeast(4f))
-        val initY = (14f + offsetStep).coerceIn(4f, (maxH - defaultH).coerceAtLeast(4f))
+        val initX = (14f + offsetStep).coerceIn(4f, (stageW - defaultW - 4f).coerceAtLeast(4f))
+        val initY = (14f + offsetStep).coerceIn(4f, (stageH - defaultH - 4f).coerceAtLeast(4f))
+
+        val isCompactViewport = state.resolvedDisplayMode == ResolvedDisplayMode.SMARTPHONE && state.availableWidthDp < 600f
+        val initialMode = if (isCompactViewport) WindowStateMode.MAXIMIZED else WindowStateMode.NORMAL
 
         val newWindow = DesktopWindow(
-            id = UUID.randomUUID().toString(),
+            id = newWindowId,
             appId = appId,
             title = appId.titleFr,
             workspace = state.currentWorkspace,
-            stateMode = WindowStateMode.NORMAL,
+            stateMode = initialMode,
             xDp = initX,
             yDp = initY,
             widthDp = defaultW,
             heightDp = defaultH,
             zIndex = nextZIndex,
-            targetPath = targetPath
+            targetPath = targetPath,
+            minWidthDp = appId.minWindowWidthDp(),
+            minHeightDp = appId.minWindowHeightDp()
         )
+
+        if (appId == MintAppId.BROWSER && targetPath != null) {
+            _uiState.update { it.copy(browserUrl = targetPath) }
+        }
+
+        // Initialize per-window isolated state for multi-instance core apps
+        val homePath = "/home/${state.activeProfile.username}"
+        val nextFileStates = if (appId == MintAppId.FILES) {
+            val initPath = targetPath?.let { rootfs.normalizeVirtualPath(homePath, it, state.activeProfile.username) } ?: homePath
+            state.fileWindowStates + (newWindowId to FileManagerWindowState(
+                currentPath = initPath,
+                showHiddenFiles = state.showHiddenFiles,
+                gridView = state.fileGridView
+            ))
+        } else state.fileWindowStates
+
+        val nextEditorStates = if (appId == MintAppId.EDITOR) {
+            val initPath = targetPath ?: state.editorFilePath
+            val initContent = if (targetPath == null) state.editorContent else ""
+            state.editorWindowStates + (newWindowId to EditorWindowState(
+                filePath = initPath,
+                content = initContent,
+                dirty = false
+            ))
+        } else state.editorWindowStates
+
+        val nextTermStates = if (appId == MintAppId.TERMINAL) {
+            val physicalTarget = targetPath?.let { repository.resolvePhysicalFile(it)?.absolutePath }
+            val startCwd = physicalTarget ?: state.terminalPhysicalHome.ifEmpty { state.terminalCwd }
+            val welcome = buildWelcomeTerminalLines(startCwd)
+            state.terminalWindowStates + (newWindowId to TerminalWindowState(
+                lines = welcome,
+                cwd = startCwd
+            ))
+        } else state.terminalWindowStates
 
         _uiState.update { current ->
             current.copy(
                 windows = current.windows + newWindow,
                 activeWindowId = newWindow.id,
                 isMenuOpen = false,
-                isNotificationCenterOpen = false
+                isNotificationCenterOpen = false,
+                fileWindowStates = nextFileStates,
+                editorWindowStates = nextEditorStates,
+                terminalWindowStates = nextTermStates
             )
+        }
+
+        if (appId == MintAppId.FILES) {
+            refreshFilesForWindow(newWindowId)
+        }
+        if (appId == MintAppId.EDITOR && targetPath != null) {
+            openFileInEditor(targetPath, launchWindow = false, windowId = newWindowId)
+        }
+        if (appId == MintAppId.TERMINAL) {
+            val physicalTarget = targetPath?.let { repository.resolvePhysicalFile(it)?.absolutePath }
+            val engine = getOrCreateTerminalEngine(newWindowId)
+            viewModelScope.launch {
+                engine.startOrResetSession(
+                    username = state.activeProfile.username,
+                    stackConfig = state.stackConfig,
+                    initialCwd = physicalTarget
+                )
+            }
+        }
+    }
+
+    fun selectOrToggleWindow(windowId: String) {
+        val state = _uiState.value
+        val target = state.windows.firstOrNull { it.id == windowId } ?: return
+        if (target.id == state.activeWindowId && target.stateMode != WindowStateMode.MINIMIZED) {
+            minimizeWindow(windowId)
+        } else {
+            focusWindow(windowId)
         }
     }
 
     fun focusWindow(windowId: String) {
-        nextZIndex += 1
         _uiState.update { state ->
-            state.copy(
-                windows = state.windows.map { w ->
-                    if (w.id == windowId) {
-                        w.copy(
-                            zIndex = nextZIndex,
-                            stateMode = if (w.stateMode == WindowStateMode.MINIMIZED) WindowStateMode.NORMAL else w.stateMode
-                        )
-                    } else w
-                },
-                activeWindowId = windowId,
+            val targetWin = state.windows.firstOrNull { it.id == windowId } ?: return@update state
+            val maxZ = state.windows.maxOfOrNull { it.zIndex } ?: nextZIndex
+            if (state.activeWindowId == windowId &&
+                targetWin.stateMode != WindowStateMode.MINIMIZED &&
+                targetWin.zIndex == maxZ &&
+                !state.isMenuOpen &&
+                !state.isNotificationCenterOpen
+            ) {
+                return@update state
+            }
+            val isCompactViewport = state.resolvedDisplayMode == ResolvedDisplayMode.SMARTPHONE && state.availableWidthDp < 600f
+            val result = DesktopWindowManager.focusWindow(
+                windows = state.windows,
+                activeWindowId = state.activeWindowId,
+                windowId = windowId,
+                currentZSeed = nextZIndex,
+                isCompactViewport = isCompactViewport
+            )
+            nextZIndex = result.nextZIndex
+
+            var nextState = state.copy(
+                windows = result.windows,
+                activeWindowId = result.activeWindowId,
                 isMenuOpen = false,
                 isNotificationCenterOpen = false
             )
+            if (targetWin.appId == MintAppId.FILES) {
+                val fs = nextState.fileWindowStates[windowId]
+                if (fs != null) {
+                    nextState = nextState.copy(
+                        fileBrowserPath = fs.currentPath,
+                        fileNodes = fs.nodes,
+                        showHiddenFiles = fs.showHiddenFiles,
+                        fileGridView = fs.gridView,
+                        fileSearchQuery = fs.searchQuery,
+                        fileSearchResults = fs.searchResults
+                    )
+                }
+            } else if (targetWin.appId == MintAppId.EDITOR) {
+                val es = nextState.editorWindowStates[windowId]
+                if (es != null) {
+                    nextState = nextState.copy(
+                        editorFilePath = es.filePath,
+                        editorContent = es.content,
+                        editorDirty = es.dirty
+                    )
+                }
+            } else if (targetWin.appId == MintAppId.TERMINAL) {
+                val ts = nextState.terminalWindowStates[windowId]
+                if (ts != null) {
+                    nextState = nextState.copy(
+                        terminalLines = ts.lines,
+                        terminalCwd = ts.cwd,
+                        isTerminalSessionActive = ts.isSessionActive,
+                        isTerminalBusy = ts.isBusy,
+                        terminalExitCode = ts.exitCode
+                    )
+                }
+            }
+            nextState
         }
+    }
+
+    fun cycleActiveWindow() {
+        val state = _uiState.value
+        val wsWindows = state.windows
+            .filter { it.workspace == state.currentWorkspace }
+            .sortedByDescending { it.zIndex }
+        if (wsWindows.isEmpty()) return
+        val currentIdx = wsWindows.indexOfFirst { it.id == state.activeWindowId }
+        val nextWin = if (currentIdx >= 0 && wsWindows.size > 1) {
+            wsWindows[(currentIdx + 1) % wsWindows.size]
+        } else {
+            wsWindows.first()
+        }
+        focusWindow(nextWin.id)
+    }
+
+    fun closeActiveWindow() {
+        _uiState.value.activeWindowId?.let { closeWindow(it) }
+    }
+
+    fun minimizeActiveWindow() {
+        _uiState.value.activeWindowId?.let { minimizeWindow(it) }
+    }
+
+    fun toggleMaximizeActiveWindow() {
+        _uiState.value.activeWindowId?.let { toggleMaximizeWindow(it) }
     }
 
     fun minimizeWindow(windowId: String) {
         _uiState.update { state ->
-            val updated = state.windows.map { w ->
-                if (w.id == windowId) w.copy(stateMode = WindowStateMode.MINIMIZED) else w
-            }
-            val nextActive = updated
-                .filter { it.workspace == state.currentWorkspace && it.stateMode != WindowStateMode.MINIMIZED }
-                .maxByOrNull { it.zIndex }?.id
-            state.copy(windows = updated, activeWindowId = nextActive)
+            val result = DesktopWindowManager.minimizeWindow(
+                windows = state.windows,
+                currentWorkspace = state.currentWorkspace,
+                windowId = windowId,
+                currentZSeed = nextZIndex
+            )
+            state.copy(windows = result.windows, activeWindowId = result.activeWindowId)
         }
     }
 
     fun toggleMaximizeWindow(windowId: String) {
-        nextZIndex += 1
         _uiState.update { state ->
+            val result = DesktopWindowManager.toggleMaximizeWindow(
+                windows = state.windows,
+                windowId = windowId,
+                currentZSeed = nextZIndex,
+                stageWidthDp = state.stageWidthDp,
+                stageHeightDp = state.stageHeightDp
+            )
+            nextZIndex = result.nextZIndex
             state.copy(
-                windows = state.windows.map { w ->
-                    if (w.id == windowId) {
-                        val nextMode = if (w.stateMode == WindowStateMode.MAXIMIZED) WindowStateMode.NORMAL else WindowStateMode.MAXIMIZED
-                        w.copy(stateMode = nextMode, zIndex = nextZIndex)
-                    } else w
-                },
-                activeWindowId = windowId
+                windows = result.windows,
+                activeWindowId = result.activeWindowId
             )
         }
     }
@@ -654,23 +1136,41 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             val nextActive = remaining
                 .filter { it.workspace == state.currentWorkspace && it.stateMode != WindowStateMode.MINIMIZED }
                 .maxByOrNull { it.zIndex }?.id
+            val nextFileStates = state.fileWindowStates - windowId
+            val nextEditorStates = state.editorWindowStates - windowId
+            val nextTermStates = state.terminalWindowStates - windowId
+
             if (closingTerminal && remaining.none { it.appId == MintAppId.TERMINAL }) {
                 state.copy(
                     windows = remaining,
                     activeWindowId = nextActive,
+                    fileWindowStates = nextFileStates,
+                    editorWindowStates = nextEditorStates,
+                    terminalWindowStates = nextTermStates,
                     terminalLines = buildWelcomeTerminalLines(physicalHome),
                     terminalCwd = physicalHome.ifEmpty { state.terminalCwd },
                     isTerminalBusy = false,
                     terminalExitCode = 0
                 )
             } else {
-                state.copy(windows = remaining, activeWindowId = nextActive)
+                state.copy(
+                    windows = remaining,
+                    activeWindowId = nextActive,
+                    fileWindowStates = nextFileStates,
+                    editorWindowStates = nextEditorStates,
+                    terminalWindowStates = nextTermStates
+                )
             }
         }
 
-        if (closingTerminal && _uiState.value.windows.none { it.appId == MintAppId.TERMINAL }) {
+        if (closingTerminal) {
+            val engine = terminalEngines.remove(windowId)
+            terminalWatchersStarted.remove(windowId)
             viewModelScope.launch {
-                shellEngine.closeSession()
+                engine?.closeSession()
+                if (_uiState.value.windows.none { it.appId == MintAppId.TERMINAL }) {
+                    terminalEngines[DEFAULT_TERMINAL_KEY]?.closeSession()
+                }
             }
         }
     }
@@ -695,13 +1195,13 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
 
     fun moveWindow(windowId: String, deltaXDp: Float, deltaYDp: Float) {
         _uiState.update { state ->
-            val maxW = state.availableWidthDp
-            val maxH = (state.availableHeightDp - 72f).coerceAtLeast(220f)
+            val maxW = state.stageWidthDp.coerceAtLeast(240f)
+            val maxH = state.stageHeightDp.coerceAtLeast(180f)
             state.copy(
                 windows = state.windows.map { w ->
                     if (w.id == windowId && w.stateMode == WindowStateMode.NORMAL) {
-                        val newX = (w.xDp + deltaXDp).coerceIn(-w.widthDp * 0.45f, (maxW - 80f).coerceAtLeast(0f))
-                        val newY = (w.yDp + deltaYDp).coerceIn(0f, (maxH - 60f).coerceAtLeast(0f))
+                        val newX = (w.xDp + deltaXDp).coerceIn(-w.widthDp * 0.4f, (maxW - 88f).coerceAtLeast(0f))
+                        val newY = (w.yDp + deltaYDp).coerceIn(0f, (maxH - 48f).coerceAtLeast(0f))
                         w.copy(xDp = newX, yDp = newY)
                     } else w
                 }
@@ -710,15 +1210,56 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resizeWindow(windowId: String, deltaWidthDp: Float, deltaHeightDp: Float) {
+        resizeWindowDirectional(windowId, 0f, 0f, deltaWidthDp, deltaHeightDp)
+    }
+
+    fun resizeWindowDirectional(
+        windowId: String,
+        deltaLeftDp: Float,
+        deltaTopDp: Float,
+        deltaRightDp: Float,
+        deltaBottomDp: Float
+    ) {
         _uiState.update { state ->
-            val maxW = (state.availableWidthDp - 8f).coerceAtLeast(260f)
-            val maxH = (state.availableHeightDp - 76f).coerceAtLeast(220f)
+            val stageW = state.stageWidthDp.coerceAtLeast(240f)
+            val stageH = state.stageHeightDp.coerceAtLeast(180f)
             state.copy(
                 windows = state.windows.map { w ->
                     if (w.id == windowId && w.stateMode == WindowStateMode.NORMAL) {
+                        val minW = w.minWidthDp.coerceAtMost((stageW - 8f).coerceAtLeast(180f))
+                        val minH = w.minHeightDp.coerceAtMost((stageH - 8f).coerceAtLeast(140f))
+
+                        var newX = w.xDp
+                        var newY = w.yDp
+                        var newW = w.widthDp
+                        var newH = w.heightDp
+
+                        if (deltaLeftDp != 0f) {
+                            val rightEdge = w.xDp + w.widthDp
+                            val candidateX = (w.xDp + deltaLeftDp).coerceIn(0f, (rightEdge - minW).coerceAtLeast(0f))
+                            newW = (rightEdge - candidateX).coerceIn(minW, stageW)
+                            newX = rightEdge - newW
+                        }
+                        if (deltaRightDp != 0f) {
+                            val maxWFromX = (stageW - newX).coerceAtLeast(minW)
+                            newW = (newW + deltaRightDp).coerceIn(minW, maxWFromX)
+                        }
+                        if (deltaTopDp != 0f) {
+                            val bottomEdge = w.yDp + w.heightDp
+                            val candidateY = (w.yDp + deltaTopDp).coerceIn(0f, (bottomEdge - minH).coerceAtLeast(0f))
+                            newH = (bottomEdge - candidateY).coerceIn(minH, stageH)
+                            newY = bottomEdge - newH
+                        }
+                        if (deltaBottomDp != 0f) {
+                            val maxHFromY = (stageH - newY).coerceAtLeast(minH)
+                            newH = (newH + deltaBottomDp).coerceIn(minH, maxHFromY)
+                        }
+
                         w.copy(
-                            widthDp = (w.widthDp + deltaWidthDp).coerceIn(260f, maxW),
-                            heightDp = (w.heightDp + deltaHeightDp).coerceIn(200f, maxH)
+                            xDp = newX.coerceIn(0f, (stageW - newW).coerceAtLeast(0f)),
+                            yDp = newY.coerceIn(0f, (stageH - newH).coerceAtLeast(0f)),
+                            widthDp = newW,
+                            heightDp = newH
                         )
                     } else w
                 }
@@ -728,62 +1269,95 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Real Terminal Operations ---
 
-    fun runTerminalCommand(command: String) {
+    fun runTerminalCommand(command: String, windowId: String? = null) {
         val state = _uiState.value
+        val key = resolveTerminalKey(windowId)
+        val engine = getOrCreateTerminalEngine(key)
+        val termState = state.terminalStateFor(key)
         val username = state.activeProfile.username
         viewModelScope.launch {
-            if (!shellEngine.isSessionAlive()) {
-                shellEngine.startOrResetSession(
+            if (!engine.isSessionAlive()) {
+                engine.startOrResetSession(
                     username = username,
                     stackConfig = state.stackConfig,
-                    initialCwd = state.terminalCwd
+                    initialCwd = termState.cwd
                 )
             }
-            if (!state.isTerminalBusy && command.isNotBlank() && command.trim() != "clear" && command.trim() != "exit") {
+            if (!termState.isBusy && command.isNotBlank() && command.trim() != "clear" && command.trim() != "exit") {
                 repository.recordTerminalCommand(username, command.trim())
                 _uiState.update { cur ->
                     cur.copy(terminalHistory = (cur.terminalHistory + command.trim()).takeLast(100))
                 }
             }
-            shellEngine.submitInput(command)
+            engine.submitInput(command)
         }
     }
 
-    fun interruptTerminalCommand() {
+    fun interruptTerminalCommand(windowId: String? = null) {
+        val key = resolveTerminalKey(windowId)
+        val engine = getOrCreateTerminalEngine(key)
         viewModelScope.launch {
-            shellEngine.interruptCurrentCommand()
+            engine.interruptCurrentCommand()
         }
     }
 
-    suspend fun autocompleteTerminal(input: String): String {
-        return shellEngine.autocomplete(input)
+    suspend fun autocompleteTerminal(input: String, windowId: String? = null): String {
+        val key = resolveTerminalKey(windowId)
+        return getOrCreateTerminalEngine(key).autocomplete(input)
     }
 
-    // --- File Manager (Nemo) & Desktop Files Operations ---
+    // --- File Manager & Desktop Files Operations ---
 
-    fun navigateFiles(virtualPath: String) {
-        val clean = rootfs.normalizeVirtualPath(_uiState.value.fileBrowserPath, virtualPath, _uiState.value.activeProfile.username)
-        _uiState.update { it.copy(fileBrowserPath = clean, fileSearchQuery = "", fileSearchResults = emptyList()) }
-        refreshFiles()
+    fun navigateFiles(virtualPath: String, windowId: String? = null) {
+        val targetWid = resolveFileWindowId(windowId)
+        val state = _uiState.value
+        val basePath = targetWid?.let { state.fileStateFor(it).currentPath } ?: state.fileBrowserPath
+        val clean = rootfs.normalizeVirtualPath(basePath, virtualPath, state.activeProfile.username)
+        _uiState.update { cur ->
+            val nextMap = if (targetWid != null) {
+                val prev = cur.fileStateFor(targetWid)
+                cur.fileWindowStates + (targetWid to prev.copy(
+                    currentPath = clean,
+                    searchQuery = "",
+                    searchResults = emptyList(),
+                    isSearchActive = false
+                ))
+            } else cur.fileWindowStates
+            val mirror = targetWid == null || targetWid == resolveFileWindowId(null)
+            cur.copy(
+                fileWindowStates = nextMap,
+                fileBrowserPath = if (mirror) clean else cur.fileBrowserPath,
+                fileSearchQuery = if (mirror) "" else cur.fileSearchQuery,
+                fileSearchResults = if (mirror) emptyList() else cur.fileSearchResults
+            )
+        }
+        if (targetWid != null) refreshFilesForWindow(targetWid) else refreshFiles()
     }
 
-    fun navigateFilesUp() {
-        val current = _uiState.value.fileBrowserPath
+    fun navigateFilesUp(windowId: String? = null) {
+        val targetWid = resolveFileWindowId(windowId)
+        val current = targetWid?.let { _uiState.value.fileStateFor(it).currentPath } ?: _uiState.value.fileBrowserPath
         if (current == "/") return
         val parent = current.substringBeforeLast('/', "").ifEmpty { "/" }
-        navigateFiles(parent)
+        navigateFiles(parent, windowId = targetWid)
     }
 
     fun refreshFiles() {
         viewModelScope.launch {
             val state = _uiState.value
             val nodes = rootfs.listDirectory(state.fileBrowserPath, state.showHiddenFiles)
+            val updatedMap = state.fileWindowStates.mapValues { (_, fs) ->
+                val winNodes = rootfs.listDirectory(fs.currentPath, fs.showHiddenFiles)
+                val winSearch = if (fs.searchQuery.isNotBlank()) rootfs.searchNodes(fs.currentPath, fs.searchQuery) else emptyList()
+                fs.copy(nodes = winNodes, searchResults = winSearch)
+            }
             val desktopNodes = rootfs.listDirectory("/home/${state.activeProfile.username}/Bureau", showHidden = false)
             val homeBytes = rootfs.getDirectorySizeBytes("/home")
             val sysBytes = rootfs.getDirectorySizeBytes("/etc") + rootfs.getDirectorySizeBytes("/var") + rootfs.getDirectorySizeBytes("/usr")
             _uiState.update {
                 it.copy(
                     fileNodes = nodes,
+                    fileWindowStates = updatedMap,
                     desktopFiles = desktopNodes,
                     homeStorageBytes = homeBytes,
                     systemStorageBytes = sysBytes
@@ -792,31 +1366,140 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun toggleHiddenFiles() {
-        _uiState.update { it.copy(showHiddenFiles = !it.showHiddenFiles) }
-        refreshFiles()
-    }
-
-    fun toggleFileGridView() {
-        _uiState.update { it.copy(fileGridView = !it.fileGridView) }
-    }
-
-    fun searchFiles(query: String) {
-        _uiState.update { it.copy(fileSearchQuery = query) }
+    private fun refreshFilesForWindow(windowId: String) {
         viewModelScope.launch {
-            if (query.isBlank()) {
-                _uiState.update { it.copy(fileSearchResults = emptyList()) }
-            } else {
-                val results = rootfs.searchNodes(_uiState.value.fileBrowserPath, query)
-                _uiState.update { it.copy(fileSearchResults = results) }
+            val state = _uiState.value
+            val fs = state.fileStateFor(windowId)
+            val winNodes = rootfs.listDirectory(fs.currentPath, fs.showHiddenFiles)
+            val winSearch = if (fs.searchQuery.isNotBlank()) rootfs.searchNodes(fs.currentPath, fs.searchQuery) else emptyList()
+            val mirror = windowId == resolveFileWindowId(null)
+            _uiState.update { cur ->
+                val prev = cur.fileStateFor(windowId)
+                cur.copy(
+                    fileWindowStates = cur.fileWindowStates + (windowId to prev.copy(nodes = winNodes, searchResults = winSearch)),
+                    fileNodes = if (mirror) winNodes else cur.fileNodes,
+                    fileSearchResults = if (mirror) winSearch else cur.fileSearchResults
+                )
             }
         }
     }
 
-    fun createFolder(name: String, parentDir: String? = null) {
+    fun toggleHiddenFiles(windowId: String? = null) {
+        val targetWid = resolveFileWindowId(windowId)
+        _uiState.update { cur ->
+            if (targetWid != null) {
+                val prev = cur.fileStateFor(targetWid)
+                val nextVal = !prev.showHiddenFiles
+                val mirror = targetWid == resolveFileWindowId(null)
+                cur.copy(
+                    fileWindowStates = cur.fileWindowStates + (targetWid to prev.copy(showHiddenFiles = nextVal)),
+                    showHiddenFiles = if (mirror) nextVal else cur.showHiddenFiles
+                )
+            } else {
+                cur.copy(showHiddenFiles = !cur.showHiddenFiles)
+            }
+        }
+        if (targetWid != null) refreshFilesForWindow(targetWid) else refreshFiles()
+    }
+
+    fun toggleFileGridView(windowId: String? = null) {
+        val targetWid = resolveFileWindowId(windowId)
+        _uiState.update { cur ->
+            if (targetWid != null) {
+                val prev = cur.fileStateFor(targetWid)
+                val nextVal = !prev.gridView
+                val mirror = targetWid == resolveFileWindowId(null)
+                cur.copy(
+                    fileWindowStates = cur.fileWindowStates + (targetWid to prev.copy(gridView = nextVal)),
+                    fileGridView = if (mirror) nextVal else cur.fileGridView
+                )
+            } else {
+                cur.copy(fileGridView = !cur.fileGridView)
+            }
+        }
+    }
+
+    fun setFileSearchActive(active: Boolean, initialQuery: String? = null, windowId: String? = null) {
+        val targetWid = resolveFileWindowId(windowId)
+        _uiState.update { cur ->
+            if (targetWid != null) {
+                val prev = cur.fileStateFor(targetWid)
+                val nextQuery = when {
+                    !active -> ""
+                    initialQuery != null -> initialQuery
+                    else -> prev.searchQuery
+                }
+                val mirror = targetWid == resolveFileWindowId(null)
+                cur.copy(
+                    fileWindowStates = cur.fileWindowStates + (targetWid to prev.copy(
+                        isSearchActive = active,
+                        searchQuery = nextQuery,
+                        searchResults = if (!active) emptyList() else prev.searchResults
+                    )),
+                    fileSearchQuery = if (mirror) nextQuery else cur.fileSearchQuery,
+                    fileSearchResults = if (mirror && !active) emptyList() else cur.fileSearchResults
+                )
+            } else {
+                cur.copy(
+                    fileSearchQuery = if (!active) "" else (initialQuery ?: cur.fileSearchQuery),
+                    fileSearchResults = if (!active) emptyList() else cur.fileSearchResults
+                )
+            }
+        }
+        if (active && !initialQuery.isNullOrEmpty()) {
+            searchFiles(initialQuery, windowId = targetWid)
+        }
+    }
+
+    fun searchFiles(query: String, windowId: String? = null) {
+        val targetWid = resolveFileWindowId(windowId)
+        val basePath = targetWid?.let { _uiState.value.fileStateFor(it).currentPath } ?: _uiState.value.fileBrowserPath
+        _uiState.update { cur ->
+            val mirror = targetWid == null || targetWid == resolveFileWindowId(null)
+            val nextMap = if (targetWid != null) {
+                val prev = cur.fileStateFor(targetWid)
+                cur.fileWindowStates + (targetWid to prev.copy(searchQuery = query, isSearchActive = prev.isSearchActive || query.isNotEmpty()))
+            } else cur.fileWindowStates
+            cur.copy(
+                fileWindowStates = nextMap,
+                fileSearchQuery = if (mirror) query else cur.fileSearchQuery
+            )
+        }
+        viewModelScope.launch {
+            if (query.isBlank()) {
+                _uiState.update { cur ->
+                    val mirror = targetWid == null || targetWid == resolveFileWindowId(null)
+                    val nextMap = if (targetWid != null) {
+                        val prev = cur.fileStateFor(targetWid)
+                        cur.fileWindowStates + (targetWid to prev.copy(searchResults = emptyList()))
+                    } else cur.fileWindowStates
+                    cur.copy(
+                        fileWindowStates = nextMap,
+                        fileSearchResults = if (mirror) emptyList() else cur.fileSearchResults
+                    )
+                }
+            } else {
+                val results = rootfs.searchNodes(basePath, query)
+                _uiState.update { cur ->
+                    val mirror = targetWid == null || targetWid == resolveFileWindowId(null)
+                    val nextMap = if (targetWid != null) {
+                        val prev = cur.fileStateFor(targetWid)
+                        cur.fileWindowStates + (targetWid to prev.copy(searchResults = results))
+                    } else cur.fileWindowStates
+                    cur.copy(
+                        fileWindowStates = nextMap,
+                        fileSearchResults = if (mirror) results else cur.fileSearchResults
+                    )
+                }
+            }
+        }
+    }
+
+    fun createFolder(name: String, parentDir: String? = null, windowId: String? = null) {
         val clean = name.trim().replace("/", "")
         if (clean.isEmpty()) return
-        val base = parentDir ?: _uiState.value.fileBrowserPath
+        val targetWid = resolveFileWindowId(windowId)
+        val base = parentDir ?: targetWid?.let { _uiState.value.fileStateFor(it).currentPath } ?: _uiState.value.fileBrowserPath
         viewModelScope.launch {
             val path = rootfs.normalizeVirtualPath(base, clean, _uiState.value.activeProfile.username)
             val res = rootfs.createDirectory(path)
@@ -824,10 +1507,11 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun createDocument(name: String, parentDir: String? = null) {
+    fun createDocument(name: String, parentDir: String? = null, windowId: String? = null) {
         val clean = name.trim().replace("/", "")
         if (clean.isEmpty()) return
-        val base = parentDir ?: _uiState.value.fileBrowserPath
+        val targetWid = resolveFileWindowId(windowId)
+        val base = parentDir ?: targetWid?.let { _uiState.value.fileStateFor(it).currentPath } ?: _uiState.value.fileBrowserPath
         viewModelScope.launch {
             val path = rootfs.normalizeVirtualPath(base, clean, _uiState.value.activeProfile.username)
             val res = rootfs.createEmptyFile(path)
@@ -854,12 +1538,14 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         showSnackbar(if (isCut) "Coupé dans le presse-papiers" else "Copié dans le presse-papiers")
     }
 
-    fun pasteClipboard() {
+    fun pasteClipboard(windowId: String? = null) {
         val state = _uiState.value
         val src = state.clipboardPath ?: return
+        val targetWid = resolveFileWindowId(windowId)
+        val destDir = targetWid?.let { state.fileStateFor(it).currentPath } ?: state.fileBrowserPath
         viewModelScope.launch {
-            val res = if (state.clipboardIsCut) rootfs.moveNode(src, state.fileBrowserPath)
-            else rootfs.copyNode(src, state.fileBrowserPath)
+            val res = if (state.clipboardIsCut) rootfs.moveNode(src, destDir)
+            else rootfs.copyNode(src, destDir)
             if (res.isSuccess && state.clipboardIsCut) {
                 _uiState.update { it.copy(clipboardPath = null, clipboardIsCut = false) }
             }
@@ -867,10 +1553,12 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun moveFileNode(sourceVirtualPath: String, destDirVirtualPath: String) {
+    fun moveFileNode(sourceVirtualPath: String, destDirVirtualPath: String, windowId: String? = null) {
+        val targetWid = resolveFileWindowId(windowId)
+        val basePath = targetWid?.let { _uiState.value.fileStateFor(it).currentPath } ?: _uiState.value.fileBrowserPath
         viewModelScope.launch {
             val cleanDest = rootfs.normalizeVirtualPath(
-                _uiState.value.fileBrowserPath,
+                basePath,
                 destDirVirtualPath,
                 _uiState.value.activeProfile.username
             )
@@ -912,28 +1600,31 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun openTerminalAt(virtualPath: String) {
-        val physicalTarget = repository.resolvePhysicalFile(virtualPath)?.absolutePath
-        viewModelScope.launch {
-            shellEngine.startOrResetSession(
-                username = _uiState.value.activeProfile.username,
-                stackConfig = _uiState.value.stackConfig,
-                initialCwd = physicalTarget
-            )
-            openApp(MintAppId.TERMINAL, virtualPath)
-        }
+        openApp(MintAppId.TERMINAL, virtualPath)
     }
 
-    // --- Text Editor (Xed) Operations ---
+    // --- Text Editor Operations ---
 
-    fun openFileInEditor(virtualPath: String, launchWindow: Boolean = true) {
+    fun openFileInEditor(virtualPath: String, launchWindow: Boolean = true, windowId: String? = null) {
         viewModelScope.launch {
             val res = rootfs.readTextFile(virtualPath)
             if (res.isSuccess) {
-                _uiState.update {
-                    it.copy(
-                        editorFilePath = virtualPath,
-                        editorContent = res.getOrThrow(),
-                        editorDirty = false
+                val content = res.getOrThrow()
+                val targetWid = resolveEditorWindowId(windowId)
+                _uiState.update { cur ->
+                    val nextMap = if (targetWid != null) {
+                        cur.editorWindowStates + (targetWid to EditorWindowState(
+                            filePath = virtualPath,
+                            content = content,
+                            dirty = false
+                        ))
+                    } else cur.editorWindowStates
+                    val mirror = targetWid == null || targetWid == resolveEditorWindowId(null)
+                    cur.copy(
+                        editorWindowStates = nextMap,
+                        editorFilePath = if (mirror) virtualPath else cur.editorFilePath,
+                        editorContent = if (mirror) content else cur.editorContent,
+                        editorDirty = if (mirror) false else cur.editorDirty
                     )
                 }
                 if (launchWindow) openApp(MintAppId.EDITOR, virtualPath)
@@ -943,20 +1634,49 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun updateEditorContent(content: String) {
-        _uiState.update { it.copy(editorContent = content, editorDirty = true) }
+    fun updateEditorContent(content: String, windowId: String? = null) {
+        val targetWid = resolveEditorWindowId(windowId)
+        _uiState.update { cur ->
+            val nextMap = if (targetWid != null) {
+                val prev = cur.editorStateFor(targetWid)
+                cur.editorWindowStates + (targetWid to prev.copy(content = content, dirty = true))
+            } else cur.editorWindowStates
+            val mirror = targetWid == null || targetWid == resolveEditorWindowId(null)
+            cur.copy(
+                editorWindowStates = nextMap,
+                editorContent = if (mirror) content else cur.editorContent,
+                editorDirty = if (mirror) true else cur.editorDirty
+            )
+        }
     }
 
-    fun saveEditorFile(customPath: String? = null) {
+    fun saveEditorFile(customPath: String? = null, windowId: String? = null) {
         val state = _uiState.value
+        val targetWid = resolveEditorWindowId(windowId)
+        val edState = targetWid?.let { state.editorStateFor(it) } ?: EditorWindowState(
+            filePath = state.editorFilePath,
+            content = state.editorContent,
+            dirty = state.editorDirty
+        )
         val targetPath = customPath?.takeIf { it.isNotBlank() }?.let {
             rootfs.normalizeVirtualPath("/home/${state.activeProfile.username}/Documents", it, state.activeProfile.username)
-        } ?: state.editorFilePath
+        } ?: edState.filePath
 
         viewModelScope.launch {
-            val res = rootfs.writeTextFile(targetPath, state.editorContent)
+            val res = rootfs.writeTextFile(targetPath, edState.content)
             if (res.isSuccess) {
-                _uiState.update { it.copy(editorFilePath = targetPath, editorDirty = false) }
+                _uiState.update { cur ->
+                    val nextMap = if (targetWid != null) {
+                        val prev = cur.editorStateFor(targetWid)
+                        cur.editorWindowStates + (targetWid to prev.copy(filePath = targetPath, dirty = false))
+                    } else cur.editorWindowStates
+                    val mirror = targetWid == null || targetWid == resolveEditorWindowId(null)
+                    cur.copy(
+                        editorWindowStates = nextMap,
+                        editorFilePath = if (mirror) targetPath else cur.editorFilePath,
+                        editorDirty = if (mirror) false else cur.editorDirty
+                    )
+                }
                 showSnackbar("Enregistré : $targetPath")
             } else {
                 showSnackbar(res.exceptionOrNull()?.message ?: "Erreur de sauvegarde")
@@ -964,9 +1684,22 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun newEditorDocument() {
+    fun newEditorDocument(windowId: String? = null) {
+        val targetWid = resolveEditorWindowId(windowId)
         val home = "/home/${_uiState.value.activeProfile.username}"
-        _uiState.update { it.copy(editorFilePath = "$home/Documents/nouveau_document.txt", editorContent = "", editorDirty = false) }
+        val freshPath = "$home/Documents/nouveau_document.txt"
+        _uiState.update { cur ->
+            val nextMap = if (targetWid != null) {
+                cur.editorWindowStates + (targetWid to EditorWindowState(filePath = freshPath, content = "", dirty = false))
+            } else cur.editorWindowStates
+            val mirror = targetWid == null || targetWid == resolveEditorWindowId(null)
+            cur.copy(
+                editorWindowStates = nextMap,
+                editorFilePath = if (mirror) freshPath else cur.editorFilePath,
+                editorContent = if (mirror) "" else cur.editorContent,
+                editorDirty = if (mirror) false else cur.editorDirty
+            )
+        }
     }
 
     // --- Browser Operations ---
@@ -1339,5 +2072,9 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
 
     private fun parseDisplayMode(value: String): DisplayMode {
         return DisplayMode.entries.firstOrNull { it.name == value } ?: DisplayMode.AUTO
+    }
+
+    companion object {
+        private const val DEFAULT_TERMINAL_KEY = "default"
     }
 }

@@ -6,6 +6,7 @@ import com.example.data.runtime.RealAptEngine
 import com.example.model.DesktopEnvironment
 import com.example.model.ExecutionBackend
 import com.example.model.PanelPosition
+import com.example.model.supportsMultipleWindows
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -211,5 +212,211 @@ class ExampleUnitTest {
         assertEquals("Bureau distant", com.example.model.MintAppId.REMOTE_DESKTOP.titleFr)
         val lfm3 = com.example.data.db.MintDatabase.defaultLocalModels.firstOrNull { it.id == "lfm3-1.7b-q4_k_m" }
         assertTrue(lfm3 != null && lfm3.fileName == "LFM3-1.7B-Q4_K_M.gguf")
+    }
+
+    @Test
+    fun `window model supports multi-instance for core apps and enforces minimum dimensions`() {
+        val multi = listOf(
+            com.example.model.MintAppId.FILES,
+            com.example.model.MintAppId.TERMINAL,
+            com.example.model.MintAppId.EDITOR
+        )
+        multi.forEach { app ->
+            assertTrue(app.supportsMultipleWindows())
+        }
+        assertFalse(com.example.model.MintAppId.SETTINGS.supportsMultipleWindows())
+        assertFalse(com.example.model.MintAppId.BROWSER.supportsMultipleWindows())
+
+        com.example.model.MintAppId.entries.forEach { app ->
+            val win = com.example.model.DesktopWindow(id = "w-${app.name}", appId = app, title = app.titleFr)
+            assertTrue(win.minWidthDp >= 260f)
+            assertTrue(win.minHeightDp >= 180f)
+        }
+    }
+
+    @Test
+    fun `shell window metrics classifies compact medium expanded and tight height accurately`() {
+        val compact = com.example.ui.theme.ShellWindowMetrics(windowId = "1", widthDp = 340f, heightDp = 240f)
+        assertEquals(com.example.ui.theme.ShellWindowSizeClass.COMPACT, compact.sizeClass)
+        assertTrue(compact.isCompact)
+        assertTrue(compact.isTightHeight)
+
+        val medium = com.example.ui.theme.ShellWindowMetrics(windowId = "2", widthDp = 500f, heightDp = 420f)
+        assertEquals(com.example.ui.theme.ShellWindowSizeClass.MEDIUM, medium.sizeClass)
+        assertFalse(medium.isCompact)
+        assertFalse(medium.isTightHeight)
+
+        val expanded = com.example.ui.theme.ShellWindowMetrics(windowId = "3", widthDp = 720f, heightDp = 560f)
+        assertEquals(com.example.ui.theme.ShellWindowSizeClass.EXPANDED, expanded.sizeClass)
+        assertFalse(expanded.isCompactOrMedium)
+    }
+
+    @Test
+    fun `desktop ui state isolates file search and editor state per window`() {
+        val state = com.example.ui.viewmodel.DesktopUiState(
+            fileWindowStates = mapOf(
+                "win-a" to com.example.ui.viewmodel.FileManagerWindowState(
+                    currentPath = "/home/mint/Projets",
+                    searchQuery = "main",
+                    isSearchActive = true
+                ),
+                "win-b" to com.example.ui.viewmodel.FileManagerWindowState(
+                    currentPath = "/home/mint/Documents",
+                    searchQuery = "",
+                    isSearchActive = false
+                )
+            ),
+            editorWindowStates = mapOf(
+                "ed-1" to com.example.ui.viewmodel.EditorWindowState(filePath = "/home/mint/a.txt", content = "alpha", dirty = true),
+                "ed-2" to com.example.ui.viewmodel.EditorWindowState(filePath = "/home/mint/b.txt", content = "beta", dirty = false)
+            )
+        )
+
+        assertEquals("/home/mint/Projets", state.fileStateFor("win-a").currentPath)
+        assertTrue(state.fileStateFor("win-a").isSearchActive)
+        assertEquals("main", state.fileStateFor("win-a").searchQuery)
+
+        assertEquals("/home/mint/Documents", state.fileStateFor("win-b").currentPath)
+        assertFalse(state.fileStateFor("win-b").isSearchActive)
+        assertEquals("", state.fileStateFor("win-b").searchQuery)
+
+        assertEquals("alpha", state.editorStateFor("ed-1").content)
+        assertTrue(state.editorStateFor("ed-1").dirty)
+        assertEquals("beta", state.editorStateFor("ed-2").content)
+        assertFalse(state.editorStateFor("ed-2").dirty)
+    }
+
+    @Test
+    fun `single click tab selection raises window zIndex and activeWindowId immediately across 3 and 5 windows`() {
+        fun makeMaximized(id: String, app: com.example.model.MintAppId, z: Int) =
+            com.example.model.DesktopWindow(
+                id = id,
+                appId = app,
+                title = app.titleFr,
+                workspace = 1,
+                stateMode = com.example.model.WindowStateMode.MAXIMIZED,
+                zIndex = z
+            )
+
+        // Scenario 1-5: 3 maximized windows (portrait smartphone)
+        var windows = listOf(
+            makeMaximized("w1", com.example.model.MintAppId.TERMINAL, 11),
+            makeMaximized("w2", com.example.model.MintAppId.FILES, 12),
+            makeMaximized("w3", com.example.model.MintAppId.EDITOR, 13)
+        )
+        var activeId: String? = "w3"
+        var zSeed = 13
+
+        fun assertFront(expectedId: String) {
+            assertEquals(expectedId, activeId)
+            val topWindow = windows
+                .filter { it.stateMode != com.example.model.WindowStateMode.MINIMIZED }
+                .maxByOrNull { it.zIndex }
+            assertEquals(expectedId, topWindow?.id)
+            // Ensure no other visible window shares or exceeds top zIndex
+            val expectedZ = topWindow!!.zIndex
+            assertTrue(windows.filter { it.id != expectedId }.all { it.zIndex < expectedZ })
+        }
+
+        // Click 1st tab -> single click must immediately bring w1 to front
+        var res = com.example.ui.viewmodel.DesktopWindowManager.selectOrToggleWindow(
+            windows, activeId, 1, "w1", zSeed, isCompactViewport = true
+        )
+        windows = res.windows; activeId = res.activeWindowId; zSeed = res.nextZIndex
+        assertFront("w1")
+
+        // Click 3rd tab -> single click brings w3 to front
+        res = com.example.ui.viewmodel.DesktopWindowManager.selectOrToggleWindow(
+            windows, activeId, 1, "w3", zSeed, isCompactViewport = true
+        )
+        windows = res.windows; activeId = res.activeWindowId; zSeed = res.nextZIndex
+        assertFront("w3")
+
+        // Click 2nd tab -> single click brings w2 to front
+        res = com.example.ui.viewmodel.DesktopWindowManager.selectOrToggleWindow(
+            windows, activeId, 1, "w2", zSeed, isCompactViewport = true
+        )
+        windows = res.windows; activeId = res.activeWindowId; zSeed = res.nextZIndex
+        assertFront("w2")
+
+        // Rapid alternating between the 3 windows
+        listOf("w1", "w3", "w2", "w1", "w2", "w3").forEach { target ->
+            res = com.example.ui.viewmodel.DesktopWindowManager.selectOrToggleWindow(
+                windows, activeId, 1, target, zSeed, isCompactViewport = true
+            )
+            windows = res.windows; activeId = res.activeWindowId; zSeed = res.nextZIndex
+            assertFront(target)
+        }
+
+        // Scenario 6: 5 open windows
+        windows = windows + listOf(
+            makeMaximized("w4", com.example.model.MintAppId.BROWSER, zSeed + 1),
+            makeMaximized("w5", com.example.model.MintAppId.SETTINGS, zSeed + 2)
+        )
+        zSeed += 2
+        activeId = "w5"
+        listOf("w1", "w4", "w2", "w5", "w3").forEach { target ->
+            res = com.example.ui.viewmodel.DesktopWindowManager.selectOrToggleWindow(
+                windows, activeId, 1, target, zSeed, isCompactViewport = true
+            )
+            windows = res.windows; activeId = res.activeWindowId; zSeed = res.nextZIndex
+            assertFront(target)
+        }
+
+        // Scenario 7 & 8: Minimize active window w3 and restore it (portrait MAXIMIZED preserved)
+        res = com.example.ui.viewmodel.DesktopWindowManager.selectOrToggleWindow(
+            windows, activeId, 1, "w3", zSeed, isCompactViewport = true
+        )
+        windows = res.windows; activeId = res.activeWindowId; zSeed = res.nextZIndex
+        assertEquals(com.example.model.WindowStateMode.MINIMIZED, windows.first { it.id == "w3" }.stateMode)
+        assertTrue(windows.first { it.id == "w3" }.wasMaximizedBeforeMinimize)
+        assertEquals("w5", activeId)
+
+        // Single click on minimized w3 tab restores it immediately to front and keeps MAXIMIZED state
+        res = com.example.ui.viewmodel.DesktopWindowManager.selectOrToggleWindow(
+            windows, activeId, 1, "w3", zSeed, isCompactViewport = true
+        )
+        windows = res.windows; activeId = res.activeWindowId; zSeed = res.nextZIndex
+        assertFront("w3")
+        assertEquals(com.example.model.WindowStateMode.MAXIMIZED, windows.first { it.id == "w3" }.stateMode)
+    }
+
+    @Test
+    fun `landscape normal window minimize and restore preserves normal floating mode`() {
+        var windows = listOf(
+            com.example.model.DesktopWindow(
+                id = "land-1",
+                appId = com.example.model.MintAppId.FILES,
+                title = "Fichiers",
+                stateMode = com.example.model.WindowStateMode.NORMAL,
+                zIndex = 11
+            ),
+            com.example.model.DesktopWindow(
+                id = "land-2",
+                appId = com.example.model.MintAppId.TERMINAL,
+                title = "Terminal",
+                stateMode = com.example.model.WindowStateMode.NORMAL,
+                zIndex = 12
+            )
+        )
+        var activeId: String? = "land-2"
+        var zSeed = 12
+
+        // Minimize land-2
+        var res = com.example.ui.viewmodel.DesktopWindowManager.selectOrToggleWindow(
+            windows, activeId, 1, "land-2", zSeed, isCompactViewport = false
+        )
+        windows = res.windows; activeId = res.activeWindowId; zSeed = res.nextZIndex
+        assertEquals("land-1", activeId)
+        assertEquals(com.example.model.WindowStateMode.MINIMIZED, windows.first { it.id == "land-2" }.stateMode)
+
+        // Restore land-2 on single click -> NORMAL mode preserved and zIndex highest
+        res = com.example.ui.viewmodel.DesktopWindowManager.selectOrToggleWindow(
+            windows, activeId, 1, "land-2", zSeed, isCompactViewport = false
+        )
+        windows = res.windows; activeId = res.activeWindowId; zSeed = res.nextZIndex
+        assertEquals("land-2", activeId)
+        assertEquals(com.example.model.WindowStateMode.NORMAL, windows.first { it.id == "land-2" }.stateMode)
+        assertTrue(windows.first { it.id == "land-2" }.zIndex > windows.first { it.id == "land-1" }.zIndex)
     }
 }

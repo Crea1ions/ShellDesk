@@ -1,5 +1,10 @@
 package com.example.ui.apps
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -25,6 +30,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -44,8 +50,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,8 +63,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,8 +81,15 @@ import com.example.domain.RgMatch
 import com.example.model.DesktopWindow
 import com.example.model.LinuxFileNode
 import com.example.model.MintAppId
+import com.example.ui.components.ShellIconButton
+import com.example.ui.components.ShellSegmentedTabs
+import com.example.ui.components.ShellToolbarAction
+import com.example.ui.components.ShellWindowToolbar
+import com.example.ui.theme.LocalShellWindowMetrics
 import com.example.ui.theme.MintMonoFontFamily
 import com.example.ui.theme.MintStatusSuccess
+import com.example.ui.theme.ShellRadius
+import com.example.ui.theme.ShellTheme
 import com.example.ui.theme.TerminalCyan
 import com.example.ui.theme.TerminalWarning
 import com.example.ui.viewmodel.DesktopUiState
@@ -81,7 +97,6 @@ import com.example.ui.viewmodel.DesktopViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 private data class IdeOpenTab(
     val virtualPath: String,
@@ -109,8 +124,10 @@ fun CodeStudioApp(
     val openTabs = remember { mutableStateListOf<IdeOpenTab>() }
     var activeTabPath by remember { mutableStateOf<String?>(null) }
 
+    val metrics = LocalShellWindowMetrics.current
+    val tokens = ShellTheme.tokens
     var activeSectionTab by remember { mutableIntStateOf(0) } // 0=Editor, 1=Search(rg), 2=Git
-    var showExplorerDrawer by remember { mutableStateOf(true) }
+    var showExplorerDrawer by remember { mutableStateOf(!metrics.isCompact) }
     var showNewFileDialog by remember { mutableStateOf(false) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
 
@@ -191,50 +208,37 @@ fun CodeStudioApp(
 
     val activeTab = openTabs.firstOrNull { it.virtualPath == activeTabPath }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF181A1F))
-    ) {
-        // Top Workbench Bar
-        Surface(color = Color(0xFF21252B), modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(onClick = { showExplorerDrawer = !showExplorerDrawer }) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = "Explorateur", tint = TerminalCyan)
-                }
-                Text(
-                    text = workspacePath.removePrefix(homeVirtual).ifEmpty { "~" }.let { "~$it" },
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MintMonoFontFamily),
-                    color = Color.White,
-                    maxLines = 1
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                IconButton(
+    fun saveActiveTab() {
+        val tab = activeTab ?: return
+        scope.launch {
+            val res = rootfs.writeTextFile(tab.virtualPath, tab.content)
+            if (res.isSuccess) {
+                val idx = openTabs.indexOfFirst { it.virtualPath == tab.virtualPath }
+                if (idx >= 0) openTabs[idx] = tab.copy(dirty = false)
+                viewModel.showSnackbar("Enregistré : ${tab.title}")
+            }
+        }
+    }
+
+    val ideActions = buildList {
+        add(
+            ShellToolbarAction(
+                icon = Icons.Rounded.Save,
+                label = "Enregistrer",
+                onClick = { saveActiveTab() },
+                enabled = activeTab != null,
+                highlighted = activeTab?.dirty == true,
+                tint = if (activeTab?.dirty == true) TerminalWarning else null,
+                testTag = "ide_save_button",
+                showInCompact = true
+            )
+        )
+        if (activeTab != null && (activeTab.title.endsWith(".sh") || activeTab.title.endsWith(".py"))) {
+            add(
+                ShellToolbarAction(
+                    icon = Icons.Rounded.PlayArrow,
+                    label = "Exécuter",
                     onClick = {
-                        val tab = activeTab ?: return@IconButton
-                        scope.launch {
-                            val res = rootfs.writeTextFile(tab.virtualPath, tab.content)
-                            if (res.isSuccess) {
-                                val idx = openTabs.indexOfFirst { it.virtualPath == tab.virtualPath }
-                                if (idx >= 0) openTabs[idx] = tab.copy(dirty = false)
-                                viewModel.showSnackbar("Enregistré : ${tab.title}")
-                            }
-                        }
-                    },
-                    enabled = activeTab != null,
-                    modifier = Modifier.testTag("ide_save_button")
-                ) {
-                    Icon(Icons.Rounded.Save, contentDescription = "Enregistrer", tint = if (activeTab?.dirty == true) TerminalWarning else Color(0xFFABB2BF))
-                }
-                if (activeTab != null && (activeTab.title.endsWith(".sh") || activeTab.title.endsWith(".py"))) {
-                    IconButton(onClick = {
                         scope.launch {
                             if (activeTab.dirty) {
                                 rootfs.writeTextFile(activeTab.virtualPath, activeTab.content)
@@ -248,203 +252,273 @@ fun CodeStudioApp(
                                 viewModel.runTerminalCommand("cat \"${activeTab.title}\"")
                             }
                         }
-                    }) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Exécuter", tint = MintStatusSuccess)
-                    }
-                }
-                IconButton(onClick = { viewModel.openTerminalAt(workspacePath) }) {
-                    Icon(Icons.Rounded.Terminal, contentDescription = "Terminal ici", tint = Color(0xFF98C379))
-                }
-                TextButton(onClick = { viewModel.openApp(MintAppId.OLLAMA_CODEX) }) {
-                    Text("Assistant IA", color = TerminalCyan, style = MaterialTheme.typography.labelMedium)
+                    },
+                    tint = MintStatusSuccess,
+                    showInCompact = true
+                )
+            )
+        }
+        add(
+            ShellToolbarAction(
+                icon = Icons.Rounded.Terminal,
+                label = "Ouvrir le terminal ici",
+                onClick = { viewModel.openTerminalAt(workspacePath) },
+                showInCompact = false
+            )
+        )
+        add(
+            ShellToolbarAction(
+                icon = Icons.Rounded.AutoAwesome,
+                label = "Assistant IA",
+                onClick = { viewModel.openApp(MintAppId.OLLAMA_CODEX) },
+                tint = MaterialTheme.colorScheme.primary,
+                showInCompact = false
+            )
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tokens.codeSurface)
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown || !keyEvent.isCtrlPressed) return@onPreviewKeyEvent false
+                when (keyEvent.key) {
+                    Key.S -> { saveActiveTab(); true }
+                    Key.F -> { activeSectionTab = 1; true }
+                    else -> false
                 }
             }
-        }
+    ) {
+        // Top Workbench Bar
+        ShellWindowToolbar(
+            leadingContent = {
+                ShellIconButton(
+                    icon = Icons.Rounded.FolderOpen,
+                    contentDescription = "Explorateur",
+                    highlighted = showExplorerDrawer,
+                    onClick = { showExplorerDrawer = !showExplorerDrawer }
+                )
+            },
+            centerContent = {
+                Text(
+                    text = workspacePath.removePrefix(homeVirtual).ifEmpty { "~" }.let { "~$it" },
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MintMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+            },
+            actions = ideActions
+        )
 
-        TabRow(
-            selectedTabIndex = activeSectionTab,
-            containerColor = Color(0xFF21252B),
-            contentColor = Color.White
-        ) {
-            Tab(selected = activeSectionTab == 0, onClick = { activeSectionTab = 0 }, text = { Text("Éditeur") })
-            Tab(selected = activeSectionTab == 1, onClick = { activeSectionTab = 1 }, text = { Text("Recherche (rg)") })
-            Tab(selected = activeSectionTab == 2, onClick = {
-                activeSectionTab = 2
-                scope.launch { refreshGitStatus() }
-            }, text = { Text("Git (JGit)") })
-        }
+        ShellSegmentedTabs(
+            tabs = listOf(
+                "Éditeur" to Icons.Rounded.Code,
+                "Recherche (rg)" to Icons.Rounded.Search,
+                "Git (JGit)" to Icons.Rounded.Terminal
+            ),
+            selectedIndex = activeSectionTab,
+            onSelect = { idx ->
+                activeSectionTab = idx
+                if (idx == 2) scope.launch { refreshGitStatus() }
+            }
+        )
 
         BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val wideMode = maxWidth >= 560.dp
+            val wideMode = maxWidth >= 520.dp
 
-            Row(modifier = Modifier.fillMaxSize()) {
-                if (showExplorerDrawer && (wideMode || activeSectionTab == 0)) {
-                    Surface(
-                        color = Color(0xFF1C2026),
-                        border = BorderStroke(1.dp, Color(0xFF2C313A)),
-                        modifier = Modifier
-                            .width(if (wideMode) 200.dp else 155.dp)
-                            .fillMaxHeight()
-                    ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("EXPLORATEUR", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8B949E))
-                                Row {
-                                    IconButton(onClick = { showNewFileDialog = true }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = "Nouveau fichier", tint = Color(0xFFABB2BF), modifier = Modifier.size(16.dp))
-                                    }
-                                    IconButton(onClick = { showNewFolderDialog = true }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Rounded.CreateNewFolder, contentDescription = "Nouveau dossier", tint = Color(0xFFABB2BF), modifier = Modifier.size(16.dp))
-                                    }
-                                    IconButton(onClick = { scope.launch { reloadExplorer() } }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser", tint = Color(0xFFABB2BF), modifier = Modifier.size(16.dp))
-                                    }
+            @Composable
+            fun ExplorerPanel(modifier: Modifier = Modifier) {
+                Surface(
+                    color = tokens.codeGutterSurface,
+                    border = BorderStroke(0.75.dp, tokens.hairlineBorder),
+                    modifier = modifier.fillMaxHeight()
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("EXPLORATEUR", style = MaterialTheme.typography.labelSmall, color = tokens.codeMutedText)
+                            Row {
+                                IconButton(onClick = { showNewFileDialog = true }, modifier = Modifier.size(26.dp)) {
+                                    Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = "Nouveau fichier", tint = tokens.codeText, modifier = Modifier.size(15.dp))
+                                }
+                                IconButton(onClick = { showNewFolderDialog = true }, modifier = Modifier.size(26.dp)) {
+                                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = "Nouveau dossier", tint = tokens.codeText, modifier = Modifier.size(15.dp))
+                                }
+                                IconButton(onClick = { scope.launch { reloadExplorer() } }, modifier = Modifier.size(26.dp)) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser", tint = tokens.codeText, modifier = Modifier.size(15.dp))
                                 }
                             }
-                            if (explorerPath != "/") {
-                                Text(
-                                    text = ".. (parent)",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
-                                    color = TerminalCyan,
+                        }
+                        HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
+                        if (explorerPath != "/") {
+                            Text(
+                                text = ".. (parent)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
+                                color = TerminalCyan,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val parent = explorerPath.substringBeforeLast('/', "").ifEmpty { "/" }
+                                        explorerPath = parent
+                                        scope.launch { reloadExplorer(parent) }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        LazyColumn(modifier = Modifier.weight(1f)) {
+                            items(explorerNodes, key = { it.virtualPath }) { node ->
+                                val selected = node.virtualPath == activeTabPath
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .background(
+                                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            else androidx.compose.ui.graphics.Color.Transparent
+                                        )
                                         .clickable {
-                                            val parent = explorerPath.substringBeforeLast('/', "").ifEmpty { "/" }
-                                            explorerPath = parent
-                                            scope.launch { reloadExplorer(parent) }
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                            LazyColumn(modifier = Modifier.weight(1f)) {
-                                items(explorerNodes, key = { it.virtualPath }) { node ->
-                                    val selected = node.virtualPath == activeTabPath
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(if (selected) Color(0xFF2C323C) else Color.Transparent)
-                                            .clickable {
-                                                if (node.isDirectory) {
-                                                    explorerPath = node.virtualPath
-                                                    workspacePath = node.virtualPath
-                                                    scope.launch {
-                                                        reloadExplorer(node.virtualPath)
-                                                        refreshGitStatus()
-                                                    }
-                                                } else {
-                                                    scope.launch { openCodeFile(node.virtualPath) }
+                                            if (node.isDirectory) {
+                                                explorerPath = node.virtualPath
+                                                workspacePath = node.virtualPath
+                                                scope.launch {
+                                                    reloadExplorer(node.virtualPath)
+                                                    refreshGitStatus()
+                                                }
+                                            } else {
+                                                scope.launch {
+                                                    openCodeFile(node.virtualPath)
+                                                    if (!wideMode) showExplorerDrawer = false
                                                 }
                                             }
-                                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = if (node.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Code,
-                                            contentDescription = null,
-                                            tint = if (node.isDirectory) TerminalWarning else Color(0xFF61AFEF),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = node.name,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = MintMonoFontFamily),
-                                            color = Color(0xFFD7DAE0),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (node.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Code,
+                                        contentDescription = null,
+                                        tint = if (node.isDirectory) TerminalWarning else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = node.name,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = MintMonoFontFamily),
+                                        color = tokens.codeText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                // Main Content Area
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    when (activeSectionTab) {
-                        0 -> IdeEditorPane(
-                            openTabs = openTabs,
-                            activeTab = activeTab,
-                            onSelectTab = { activeTabPath = it },
-                            onCloseTab = { path ->
-                                openTabs.removeAll { it.virtualPath == path }
-                                if (activeTabPath == path) activeTabPath = openTabs.lastOrNull()?.virtualPath
-                            },
-                            onEditContent = { updated ->
-                                val idx = openTabs.indexOfFirst { it.virtualPath == activeTabPath }
-                                if (idx >= 0) openTabs[idx] = openTabs[idx].copy(content = updated, dirty = true)
-                            }
-                        )
-
-                        1 -> IdeRipgrepPane(
-                            query = rgQuery,
-                            ignoreCase = rgIgnoreCase,
-                            matches = rgMatches,
-                            status = rgStatus,
-                            onQueryChange = { rgQuery = it },
-                            onToggleIgnoreCase = { rgIgnoreCase = !rgIgnoreCase },
-                            onRunSearch = {
-                                scope.launch {
-                                    val dir = viewModel.repository.resolvePhysicalFile(workspacePath)
-                                    if (dir == null || !dir.exists()) {
-                                        rgStatus = "Dossier introuvable"
-                                        return@launch
-                                    }
-                                    val regex = runCatching {
-                                        val opts = if (rgIgnoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
-                                        Regex(rgQuery, opts)
-                                    }.getOrElse {
-                                        Regex(Regex.escape(rgQuery), RegexOption.IGNORE_CASE)
-                                    }
-                                    val hits = withContext(Dispatchers.IO) {
-                                        devTools.searchDirectory(dir, dir, regex, maxMatchesTotal = 150)
-                                    }
-                                    rgMatches = hits
-                                    rgStatus = "${hits.size} correspondance(s) dans ${workspacePath.substringAfterLast('/')}"
-                                }
-                            },
-                            onOpenMatch = { match ->
-                                val vPath = "${workspacePath.trimEnd('/')}/${match.relativePath}"
-                                scope.launch { openCodeFile(vPath) }
-                            }
-                        )
-
-                        2 -> IdeGitPane(
-                            workspacePath = workspacePath,
-                            commitMessage = commitMessage,
-                            gitOutput = gitOutput,
-                            onCommitMessageChange = { commitMessage = it },
-                            onGitInit = {
-                                scope.launch {
-                                    val dir = viewModel.repository.resolvePhysicalFile(workspacePath) ?: return@launch
-                                    withContext(Dispatchers.IO) { gitRunner.execute(listOf("init"), dir, uiState.activeProfile.username) }
-                                    refreshGitStatus()
-                                }
-                            },
-                            onGitAddAll = {
-                                scope.launch {
-                                    val dir = viewModel.repository.resolvePhysicalFile(workspacePath) ?: return@launch
-                                    withContext(Dispatchers.IO) { gitRunner.execute(listOf("add", "."), dir, uiState.activeProfile.username) }
-                                    refreshGitStatus()
-                                }
-                            },
-                            onGitCommit = {
-                                scope.launch {
-                                    val dir = viewModel.repository.resolvePhysicalFile(workspacePath) ?: return@launch
-                                    val res = withContext(Dispatchers.IO) {
-                                        gitRunner.execute(listOf("commit", "-m", commitMessage.ifBlank { "Commit" }), dir, uiState.activeProfile.username)
-                                    }
-                                    viewModel.showSnackbar((res.stdout + res.stderr).lineSequence().firstOrNull().orEmpty())
-                                    refreshGitStatus()
-                                }
-                            },
-                            onRefresh = { scope.launch { refreshGitStatus() } }
-                        )
+            Box(modifier = Modifier.fillMaxSize()) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (showExplorerDrawer && wideMode && activeSectionTab == 0) {
+                        ExplorerPanel(modifier = Modifier.width(200.dp))
                     }
+
+                    // Main Content Area
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        when (activeSectionTab) {
+                            0 -> IdeEditorPane(
+                                openTabs = openTabs,
+                                activeTab = activeTab,
+                                onSelectTab = { activeTabPath = it },
+                                onCloseTab = { path ->
+                                    openTabs.removeAll { it.virtualPath == path }
+                                    if (activeTabPath == path) activeTabPath = openTabs.lastOrNull()?.virtualPath
+                                },
+                                onEditContent = { updated ->
+                                    val idx = openTabs.indexOfFirst { it.virtualPath == activeTabPath }
+                                    if (idx >= 0) openTabs[idx] = openTabs[idx].copy(content = updated, dirty = true)
+                                }
+                            )
+
+                            1 -> IdeRipgrepPane(
+                                query = rgQuery,
+                                ignoreCase = rgIgnoreCase,
+                                matches = rgMatches,
+                                status = rgStatus,
+                                onQueryChange = { rgQuery = it },
+                                onToggleIgnoreCase = { rgIgnoreCase = !rgIgnoreCase },
+                                onRunSearch = {
+                                    scope.launch {
+                                        val dir = viewModel.repository.resolvePhysicalFile(workspacePath)
+                                        if (dir == null || !dir.exists()) {
+                                            rgStatus = "Dossier introuvable"
+                                            return@launch
+                                        }
+                                        val regex = runCatching {
+                                            val opts = if (rgIgnoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet()
+                                            Regex(rgQuery, opts)
+                                        }.getOrElse {
+                                            Regex(Regex.escape(rgQuery), RegexOption.IGNORE_CASE)
+                                        }
+                                        val hits = withContext(Dispatchers.IO) {
+                                            devTools.searchDirectory(dir, dir, regex, maxMatchesTotal = 150)
+                                        }
+                                        rgMatches = hits
+                                        rgStatus = "${hits.size} correspondance(s) dans ${workspacePath.substringAfterLast('/')}"
+                                    }
+                                },
+                                onOpenMatch = { match ->
+                                    val vPath = "${workspacePath.trimEnd('/')}/${match.relativePath}"
+                                    scope.launch { openCodeFile(vPath) }
+                                }
+                            )
+
+                            2 -> IdeGitPane(
+                                workspacePath = workspacePath,
+                                commitMessage = commitMessage,
+                                gitOutput = gitOutput,
+                                onCommitMessageChange = { commitMessage = it },
+                                onGitInit = {
+                                    scope.launch {
+                                        val dir = viewModel.repository.resolvePhysicalFile(workspacePath) ?: return@launch
+                                        withContext(Dispatchers.IO) { gitRunner.execute(listOf("init"), dir, uiState.activeProfile.username) }
+                                        refreshGitStatus()
+                                    }
+                                },
+                                onGitAddAll = {
+                                    scope.launch {
+                                        val dir = viewModel.repository.resolvePhysicalFile(workspacePath) ?: return@launch
+                                        withContext(Dispatchers.IO) { gitRunner.execute(listOf("add", "."), dir, uiState.activeProfile.username) }
+                                        refreshGitStatus()
+                                    }
+                                },
+                                onGitCommit = {
+                                    scope.launch {
+                                        val dir = viewModel.repository.resolvePhysicalFile(workspacePath) ?: return@launch
+                                        val res = withContext(Dispatchers.IO) {
+                                            gitRunner.execute(listOf("commit", "-m", commitMessage.ifBlank { "Commit" }), dir, uiState.activeProfile.username)
+                                        }
+                                        viewModel.showSnackbar((res.stdout + res.stderr).lineSequence().firstOrNull().orEmpty())
+                                        refreshGitStatus()
+                                    }
+                                },
+                                onRefresh = { scope.launch { refreshGitStatus() } }
+                            )
+                        }
+                    }
+                }
+
+                // Overlay slide-in explorer on narrow windows so it never crushes the editor
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showExplorerDrawer && !wideMode && activeSectionTab == 0,
+                    enter = fadeIn() + slideInHorizontally(initialOffsetX = { -it }),
+                    exit = fadeOut() + slideOutHorizontally(targetOffsetX = { -it }),
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
+                    ExplorerPanel(modifier = Modifier.width(210.dp))
                 }
             }
         }
@@ -506,12 +580,13 @@ private fun IdeEditorPane(
     onCloseTab: (String) -> Unit,
     onEditContent: (String) -> Unit
 ) {
+    val tokens = ShellTheme.tokens
     Column(modifier = Modifier.fillMaxSize()) {
         if (openTabs.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF21252B))
+                    .background(tokens.codeChromeSurface)
                     .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -519,8 +594,8 @@ private fun IdeEditorPane(
                     val isSelected = tab.virtualPath == activeTab?.virtualPath
                     Surface(
                         onClick = { onSelectTab(tab.virtualPath) },
-                        color = if (isSelected) Color(0xFF181A1F) else Color(0xFF21252B),
-                        border = if (isSelected) BorderStroke(1.dp, Color(0xFF007ACC)) else null
+                        color = if (isSelected) tokens.codeSurface else tokens.codeChromeSurface,
+                        border = if (isSelected) BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)) else null
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -529,24 +604,25 @@ private fun IdeEditorPane(
                             Text(
                                 text = if (tab.dirty) "● ${tab.title}" else tab.title,
                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = MintMonoFontFamily),
-                                color = if (isSelected) Color.White else Color(0xFF9DA5B4)
+                                color = if (isSelected) tokens.codeText else tokens.codeMutedText
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Fermer ${tab.title}",
-                                tint = Color(0xFF9DA5B4),
+                                tint = tokens.codeMutedText,
                                 modifier = Modifier.size(14.dp).clickable { onCloseTab(tab.virtualPath) }
                             )
                         }
                     }
                 }
             }
+            HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
         }
 
         if (activeTab == null) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Sélectionnez ou créez un fichier dans l'explorateur.", color = Color(0xFF8B949E))
+                Text("Sélectionnez ou créez un fichier dans l'explorateur.", color = tokens.codeMutedText)
             }
         } else {
             val lines = remember(activeTab.content) { activeTab.content.lines() }
@@ -556,10 +632,11 @@ private fun IdeEditorPane(
                     .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(scrollState)
-                    .padding(8.dp)
             ) {
                 Column(
-                    modifier = Modifier.padding(end = 10.dp),
+                    modifier = Modifier
+                        .background(tokens.codeGutterSurface)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.End
                 ) {
                     lines.indices.forEach { idx ->
@@ -570,7 +647,7 @@ private fun IdeEditorPane(
                                 fontSize = 12.sp,
                                 lineHeight = 18.sp
                             ),
-                            color = Color(0xFF5C6370)
+                            color = tokens.codeMutedText
                         )
                     }
                 }
@@ -581,19 +658,31 @@ private fun IdeEditorPane(
                         fontFamily = MintMonoFontFamily,
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
-                        color = Color(0xFFABB2BF)
+                        color = tokens.codeText
                     ),
-                    cursorBrush = SolidColor(Color(0xFF528BFF)),
-                    modifier = Modifier.weight(1f).testTag("ide_code_editor")
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(8.dp)
+                        .testTag("ide_code_editor")
                 )
             }
-            Surface(color = Color(0xFF007ACC), modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
+            Surface(color = tokens.toolbarSurface, modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(activeTab.virtualPath, style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text("${lines.size} lignes • UTF-8", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                    Text(
+                        activeTab.virtualPath,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text("${lines.size} lignes • UTF-8", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -611,22 +700,46 @@ private fun IdeRipgrepPane(
     onRunSearch: () -> Unit,
     onOpenMatch: (RgMatch) -> Unit
 ) {
+    val tokens = ShellTheme.tokens
+    val metrics = LocalShellWindowMetrics.current
     Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                label = { Text("Motif regex / texte (rg)") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedButton(onClick = onToggleIgnoreCase) {
-                Text(if (ignoreCase) "-i ON" else "-i OFF")
+        if (metrics.isCompact) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    label = { Text("Motif regex / texte (rg)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onToggleIgnoreCase) {
+                        Text(if (ignoreCase) "-i ON" else "-i OFF")
+                    }
+                    Button(onClick = onRunSearch, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Chercher")
+                    }
+                }
             }
-            Button(onClick = onRunSearch) {
-                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Chercher")
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    label = { Text("Motif regex / texte (rg)") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(onClick = onToggleIgnoreCase) {
+                    Text(if (ignoreCase) "-i ON" else "-i OFF")
+                }
+                Button(onClick = onRunSearch) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Chercher")
+                }
             }
         }
         if (status.isNotBlank()) {
@@ -634,13 +747,15 @@ private fun IdeRipgrepPane(
             Text(status, style = MaterialTheme.typography.labelSmall, color = TerminalCyan)
         }
         Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider(color = Color(0xFF2C313A))
-        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
+        Spacer(modifier = Modifier.height(6.dp))
+        LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             items(matches) { m ->
                 Surface(
                     onClick = { onOpenMatch(m) },
-                    color = Color(0xFF21252B),
-                    shape = RoundedCornerShape(6.dp),
+                    color = tokens.cardSurface,
+                    border = ShellTheme.hairlineBorder(),
+                    shape = RoundedCornerShape(ShellRadius.sm),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(8.dp)) {
@@ -652,7 +767,7 @@ private fun IdeRipgrepPane(
                         Text(
                             text = m.lineText.trim(),
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = MintMonoFontFamily),
-                            color = Color(0xFFD7DAE0),
+                            color = tokens.codeText,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -674,32 +789,54 @@ private fun IdeGitPane(
     onGitCommit: () -> Unit,
     onRefresh: () -> Unit
 ) {
+    val tokens = ShellTheme.tokens
+    val metrics = LocalShellWindowMetrics.current
     Column(modifier = Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Dépôt Git (JGit) : $workspacePath", style = MaterialTheme.typography.titleSmall, color = Color.White)
+        Text(
+            "Dépôt Git (JGit) : $workspacePath",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onGitInit) { Text("git init") }
             OutlinedButton(onClick = onGitAddAll) { Text("git add .") }
             OutlinedButton(onClick = onRefresh) { Text("Actualiser") }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = commitMessage,
-                onValueChange = onCommitMessageChange,
-                label = { Text("Message de commit") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            Button(onClick = onGitCommit) { Text("Commit") }
+        if (metrics.isCompact) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = commitMessage,
+                    onValueChange = onCommitMessageChange,
+                    label = { Text("Message de commit") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(onClick = onGitCommit, modifier = Modifier.fillMaxWidth()) { Text("Commit") }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = commitMessage,
+                    onValueChange = onCommitMessageChange,
+                    label = { Text("Message de commit") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(onClick = onGitCommit) { Text("Commit") }
+            }
         }
         Surface(
-            color = Color(0xFF111317),
-            shape = RoundedCornerShape(8.dp),
+            color = tokens.codeGutterSurface,
+            border = ShellTheme.hairlineBorder(),
+            shape = RoundedCornerShape(ShellRadius.sm),
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
             Text(
                 text = gitOutput.ifBlank { "Aucun état Git lu." },
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = MintMonoFontFamily),
-                color = Color(0xFFABB2BF),
+                color = tokens.codeText,
                 modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState())
             )
         }

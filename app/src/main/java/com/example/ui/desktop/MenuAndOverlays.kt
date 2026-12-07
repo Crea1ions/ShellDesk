@@ -56,6 +56,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -66,6 +68,9 @@ import com.example.model.MintAppId
 import com.example.ui.components.badgeColor
 import com.example.ui.components.icon
 import com.example.ui.theme.MintMonoFontFamily
+import com.example.ui.theme.ShellElevation
+import com.example.ui.theme.ShellRadius
+import com.example.ui.theme.ShellTheme
 import com.example.ui.viewmodel.DesktopUiState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -95,12 +100,13 @@ fun CinnamonMenuOverlay(
         }
     }
 
+    val tokens = ShellTheme.tokens
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 12.dp,
-        shadowElevation = 24.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(ShellRadius.lg),
+        color = tokens.overlaySurface,
+        tonalElevation = 10.dp,
+        shadowElevation = ShellElevation.overlay,
+        border = ShellTheme.hairlineBorder(),
         modifier = Modifier
             .widthIn(min = 270.dp, max = 350.dp)
             .fillMaxWidth(0.90f)
@@ -132,10 +138,10 @@ fun CinnamonMenuOverlay(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Middle: Apps list (no category filter chips)
+            // Middle: Apps list
             LazyColumn(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -145,7 +151,8 @@ fun CinnamonMenuOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(ShellRadius.sm))
+                            .pointerHoverIcon(PointerIcon.Hand)
                             .clickable { onOpenApp(app) }
                             .padding(horizontal = 6.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -214,12 +221,13 @@ fun NotificationCenterOverlay(
     onClose: () -> Unit
 ) {
     val fmt = remember { SimpleDateFormat("HH:mm", Locale.FRENCH) }
+    val tokens = ShellTheme.tokens
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(ShellRadius.lg),
+        color = tokens.overlaySurface,
         tonalElevation = 10.dp,
-        shadowElevation = 20.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = ShellElevation.overlay,
+        border = ShellTheme.hairlineBorder(),
         modifier = Modifier
             .widthIn(max = 360.dp)
             .fillMaxWidth(0.92f)

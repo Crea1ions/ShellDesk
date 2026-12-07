@@ -13,9 +13,9 @@ fun AppWindowContent(
     viewModel: DesktopViewModel
 ) {
     when (window.appId) {
-        MintAppId.TERMINAL -> TerminalApp(uiState = uiState, viewModel = viewModel)
-        MintAppId.FILES -> FileManagerApp(uiState = uiState, viewModel = viewModel)
-        MintAppId.EDITOR -> TextEditorApp(uiState = uiState, viewModel = viewModel)
+        MintAppId.TERMINAL -> TerminalApp(window = window, uiState = uiState, viewModel = viewModel)
+        MintAppId.FILES -> FileManagerApp(window = window, uiState = uiState, viewModel = viewModel)
+        MintAppId.EDITOR -> TextEditorApp(window = window, uiState = uiState, viewModel = viewModel)
         MintAppId.CODE_IDE -> CodeStudioApp(window = window, uiState = uiState, viewModel = viewModel)
         MintAppId.IMAGE_EDITOR -> ImageEditorApp(window = window, uiState = uiState, viewModel = viewModel)
         MintAppId.OLLAMA_CODEX -> OllamaCodexApp(uiState = uiState, viewModel = viewModel)

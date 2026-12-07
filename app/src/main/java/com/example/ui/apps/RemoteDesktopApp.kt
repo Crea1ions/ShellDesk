@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,7 +25,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -37,8 +38,6 @@ import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -46,9 +45,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,13 +68,19 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.db.RemoteHostEntity
 import com.example.model.DesktopWindow
+import com.example.ui.components.ShellEmptyState
+import com.example.ui.components.ShellSectionCard
+import com.example.ui.components.ShellSegmentedTabs
+import com.example.ui.theme.LocalShellWindowMetrics
 import com.example.ui.theme.MintMonoFontFamily
 import com.example.ui.theme.MintStatusSuccess
+import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalError
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RemoteDesktopApp(
     window: DesktopWindow,
@@ -174,70 +176,65 @@ fun RemoteDesktopApp(
         }
     }
 
+    val metrics = LocalShellWindowMetrics.current
+
     Column(modifier = Modifier.fillMaxSize()) {
-        TabRow(selectedTabIndex = activeTab) {
-            Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Hôtes & Tunnels") })
-            Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Terminal SSH") })
-            Tab(selected = activeTab == 2, onClick = { activeTab = 2 }, text = { Text("Bureau VNC") })
-        }
+        ShellSegmentedTabs(
+            tabs = listOf(
+                "Hôtes & Tunnels" to Icons.Rounded.CastConnected,
+                "Terminal SSH" to Icons.Rounded.Terminal,
+                "Bureau VNC" to Icons.Rounded.DesktopWindows
+            ),
+            selectedIndex = activeTab,
+            onSelect = { activeTab = it }
+        )
 
         when (activeTab) {
             0 -> LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(12.dp),
+                modifier = Modifier.fillMaxSize().padding(if (metrics.isCompact) 10.dp else 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Rounded.CastConnected, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Déport Linux réel (SSH / VNC / code-server)", style = MaterialTheme.typography.titleSmall)
-                                }
-                                Button(
-                                    onClick = {
-                                        editingHost = null
-                                        showHostDialog = true
-                                    },
-                                    modifier = Modifier.testTag("add_remote_host_button")
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Ajouter")
-                                }
+                    ShellSectionCard(accentBorder = true) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 8.dp)) {
+                                Icon(Icons.Rounded.CastConnected, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Déport Linux réel (SSH / VNC / code-server)", style = MaterialTheme.typography.titleSmall)
                             }
-                            Text(
-                                text = "Exécutez de vrais logiciels desktop (VS Code / code-server, GIMP, Firefox, Codex) sur votre PC/VPS Linux et pilotez-les ici via SSH ou VNC RFB chiffré.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Button(
+                                onClick = {
+                                    editingHost = null
+                                    showHostDialog = true
+                                },
+                                modifier = Modifier.testTag("add_remote_host_button")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Ajouter")
+                            }
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Exécutez de vrais logiciels desktop (VS Code / code-server, GIMP, Firefox, Codex) sur votre PC/VPS Linux et pilotez-les ici via SSH ou VNC RFB chiffré.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
                 if (uiState.remoteHosts.isEmpty()) {
                     item {
-                        Box(modifier = Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Rounded.DesktopWindows, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp))
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text("Aucun hôte Linux configuré", style = MaterialTheme.typography.titleSmall)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = "Ajoutez l'adresse IP de votre PC Linux, serveur VPS ou conteneur SSH.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        ShellEmptyState(
+                            icon = Icons.Rounded.DesktopWindows,
+                            title = "Aucun hôte Linux configuré",
+                            subtitle = "Ajoutez l'adresse IP de votre PC Linux, serveur VPS ou conteneur SSH.",
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 } else {
                     items(uiState.remoteHosts, key = { it.id }) { host ->
@@ -264,11 +261,11 @@ fun RemoteDesktopApp(
                         listState.animateScrollToItem(sshState.outputLines.lastIndex)
                     }
                 }
-                Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1116)).padding(8.dp)) {
-                    Row(
+                Column(modifier = Modifier.fillMaxSize().background(TerminalBg).padding(8.dp)) {
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = if (sshState.isConnected) "SSH connecté : ${sshState.hostLabel}"
@@ -490,6 +487,7 @@ fun RemoteDesktopApp(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RemoteHostCard(
     host: RemoteHostEntity,
@@ -500,56 +498,51 @@ private fun RemoteHostCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            1.dp,
-            if (isSshActive) MintStatusSuccess else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-        )
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(host.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        text = "${host.username}@${host.host}:${host.sshPort} • VNC :${host.vncPort}${if (host.useSshTunnelForVnc) " (tunnel SSH)" else ""}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+    ShellSectionCard(accentBorder = isSshActive) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(host.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "${host.username}@${host.host}:${host.sshPort} • VNC :${host.vncPort}${if (host.useSshTunnelForVnc) " (tunnel SSH)" else ""}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row {
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Modifier ${host.name}")
                 }
-                Row {
-                    IconButton(onClick = onEdit) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "Modifier ${host.name}")
-                    }
-                    IconButton(onClick = onDelete) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Supprimer ${host.name}", tint = MaterialTheme.colorScheme.error)
-                    }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Supprimer ${host.name}", tint = MaterialTheme.colorScheme.error)
                 }
             }
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(onClick = onConnectSsh, modifier = Modifier.testTag("ssh_connect_${host.id}")) {
-                    Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isSshActive) "Shell SSH" else "SSH")
-                }
-                OutlinedButton(onClick = onConnectVnc, modifier = Modifier.testTag("vnc_connect_${host.id}")) {
-                    Icon(Icons.Rounded.DesktopWindows, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Bureau VNC")
-                }
-                OutlinedButton(onClick = onOpenCodeServer, modifier = Modifier.testTag("codeserver_connect_${host.id}")) {
-                    Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("code-server (:${host.codeServerPort})")
-                }
+        Spacer(modifier = Modifier.height(8.dp))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Button(onClick = onConnectSsh, modifier = Modifier.testTag("ssh_connect_${host.id}")) {
+                Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (isSshActive) "Shell SSH" else "SSH")
+            }
+            OutlinedButton(onClick = onConnectVnc, modifier = Modifier.testTag("vnc_connect_${host.id}")) {
+                Icon(Icons.Rounded.DesktopWindows, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Bureau VNC")
+            }
+            OutlinedButton(onClick = onOpenCodeServer, modifier = Modifier.testTag("codeserver_connect_${host.id}")) {
+                Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("code-server (:${host.codeServerPort})")
             }
         }
     }

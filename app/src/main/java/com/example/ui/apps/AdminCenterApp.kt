@@ -1,9 +1,9 @@
 package com.example.ui.apps
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Folder
@@ -29,15 +27,10 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,11 +39,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.DesktopEnvironment
 import com.example.model.MintAppId
+import com.example.ui.components.ShellBadge
+import com.example.ui.components.ShellInfoRow
+import com.example.ui.components.ShellSectionCard
+import com.example.ui.components.ShellSegmentedTabs
+import com.example.ui.theme.LocalShellWindowMetrics
 import com.example.ui.theme.MintMonoFontFamily
 import com.example.ui.theme.MintStatusSuccess
 import com.example.ui.viewmodel.DesktopUiState
@@ -72,24 +68,12 @@ fun AdminCenterApp(
     )
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            tabs.forEachIndexed { idx, (label, icon) ->
-                FilterChip(
-                    selected = selectedTab == idx,
-                    onClick = { selectedTab = idx },
-                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(label) },
-                    modifier = Modifier.testTag("admin_tab_$idx")
-                )
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        ShellSegmentedTabs(
+            tabs = tabs,
+            selectedIndex = selectedTab,
+            onSelect = { selectedTab = it },
+            testTagPrefix = "admin_tab"
+        )
 
         when (selectedTab) {
             0 -> StorageAdminTab(uiState = uiState, onOpenFiles = { viewModel.openApp(MintAppId.FILES, "/") })
@@ -113,14 +97,15 @@ private fun StorageAdminTab(
     val progress = (tel.usedStorageGb / tel.totalStorageGb).coerceIn(0f, 1f)
     val homeKb = (uiState.homeStorageBytes / 1024f).coerceAtLeast(1f)
     val sysKb = (uiState.systemStorageBytes / 1024f).coerceAtLeast(1f)
+    val metrics = LocalShellWindowMetrics.current
 
     LazyColumn(
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(if (metrics.isCompact) 10.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            AdminCard(title = "Volume principal (/ — Debian ARM64)") {
+            ShellSectionCard(title = "Volume principal (/ — Debian ARM64)") {
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(10.dp))
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -151,27 +136,28 @@ private fun StorageAdminTab(
 private fun SystemInfoAdminTab(uiState: DesktopUiState) {
     val tel = uiState.telemetry
     val de = DesktopEnvironment.entries.firstOrNull { it.id == uiState.stackConfig.desktopEnvironmentId } ?: DesktopEnvironment.CINNAMON
+    val metrics = LocalShellWindowMetrics.current
     LazyColumn(
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(if (metrics.isCompact) 10.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            AdminCard(title = "Environnement ShellDesk & Noyau") {
-                InfoRow("Application", "ShellDesk v2.0 (Android Compose)")
-                InfoRow("Architecture", "ARM64 (${tel.kernelArch})")
-                InfoRow("Shell local", "/system/bin/sh + Outils JVM/NDK")
-                InfoRow("Disposition", de.label)
-                InfoRow("Bureau Linux réel", "Via client SSH / VNC / code-server")
-                InfoRow("Politique Android", "Conforme Google Play (SELinux W^X)")
+            ShellSectionCard(title = "Environnement ShellDesk & Noyau") {
+                ShellInfoRow("Application", "ShellDesk v2.0 (Android Compose)")
+                ShellInfoRow("Architecture", "ARM64 (${tel.kernelArch})")
+                ShellInfoRow("Shell local", "/system/bin/sh + Outils JVM/NDK")
+                ShellInfoRow("Disposition", de.label)
+                ShellInfoRow("Bureau Linux réel", "Via client SSH / VNC / code-server")
+                ShellInfoRow("Politique Android", "Conforme Google Play (SELinux W^X)")
             }
         }
         item {
-            AdminCard(title = "Matériel accessible") {
-                InfoRow("Appareil hôte", tel.deviceModel)
-                InfoRow("Processeur", "${tel.cpuCores} cœurs ARM64")
-                InfoRow("Mémoire vive", "${tel.totalRamMb} Mo")
-                InfoRow("Écrans connectés", "${uiState.connectedDisplays.size}")
+            ShellSectionCard(title = "Matériel accessible") {
+                ShellInfoRow("Appareil hôte", tel.deviceModel)
+                ShellInfoRow("Processeur", "${tel.cpuCores} cœurs ARM64")
+                ShellInfoRow("Mémoire vive", "${tel.totalRamMb} Mo")
+                ShellInfoRow("Écrans connectés", "${uiState.connectedDisplays.size}")
             }
         }
     }
@@ -179,8 +165,9 @@ private fun SystemInfoAdminTab(uiState: DesktopUiState) {
 
 @Composable
 private fun PeripheralsAdminTab(uiState: DesktopUiState) {
+    val metrics = LocalShellWindowMetrics.current
     LazyColumn(
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(if (metrics.isCompact) 10.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -193,12 +180,9 @@ private fun PeripheralsAdminTab(uiState: DesktopUiState) {
             }
         } else {
             items(uiState.peripherals, key = { "${it.id}_${it.name}" }) { dev ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
+                ShellSectionCard {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Rounded.Keyboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -207,17 +191,11 @@ private fun PeripheralsAdminTab(uiState: DesktopUiState) {
                             Text(dev.name, style = MaterialTheme.typography.titleSmall)
                             Text(dev.typeFr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = if (dev.isExternal) "Externe USB/BT" else "Intégré",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        ShellBadge(
+                            text = if (dev.isExternal) "Externe USB/BT" else "Intégré",
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
@@ -231,17 +209,18 @@ private fun NetworkAdminTab(
     onOpenTerminalIp: () -> Unit
 ) {
     val net = uiState.networkStatus
+    val metrics = LocalShellWindowMetrics.current
     LazyColumn(
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(if (metrics.isCompact) 10.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            AdminCard(title = "État de la connexion") {
-                InfoRow("Statut", if (net.connected) "Connecté" else "Hors ligne")
-                InfoRow("Type de liaison", net.transportFr)
-                InfoRow("Interface Linux", net.interfaceName)
-                InfoRow("Adresse IPv4", net.ipAddress)
+            ShellSectionCard(title = "État de la connexion") {
+                ShellInfoRow("Statut", if (net.connected) "Connecté" else "Hors ligne")
+                ShellInfoRow("Type de liaison", net.transportFr)
+                ShellInfoRow("Interface Linux", net.interfaceName)
+                ShellInfoRow("Adresse IPv4", net.ipAddress)
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(onClick = onOpenTerminalIp) {
                     Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -253,44 +232,32 @@ private fun NetworkAdminTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ServicesAdminTab(
     uiState: DesktopUiState,
     onToggleService: (com.example.data.db.LinuxServiceEntity) -> Unit
 ) {
+    val metrics = LocalShellWindowMetrics.current
     LazyColumn(
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(if (metrics.isCompact) 10.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         items(uiState.services, key = { it.serviceName }) { svc ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(
-                    1.dp,
-                    if (svc.active) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                )
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            ShellSectionCard(accentBorder = svc.active) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.padding(end = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(svc.displayName, style = MaterialTheme.typography.titleSmall)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (svc.active) MintStatusSuccess.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = if (svc.active) "actif" else "arrêté",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (svc.active) MintStatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
+                            ShellBadge(
+                                text = if (svc.active) "actif" else "arrêté",
+                                color = if (svc.active) MintStatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Text(
                             text = "${svc.serviceName}.service — ${svc.descriptionFr}",
@@ -298,9 +265,8 @@ private fun ServicesAdminTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
                     if (svc.isEssential && svc.active) {
-                        Text("Essentiel", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        ShellBadge(text = "Essentiel", color = MaterialTheme.colorScheme.primary)
                     } else {
                         OutlinedButton(onClick = { onToggleService(svc) }) {
                             Icon(
@@ -315,31 +281,5 @@ private fun ServicesAdminTab(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AdminCard(title: String, content: @Composable () -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(10.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodySmall.copy(fontFamily = MintMonoFontFamily))
     }
 }

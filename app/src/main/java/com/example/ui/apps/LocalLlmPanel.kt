@@ -2,9 +2,10 @@ package com.example.ui.apps
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Cancel
@@ -29,13 +29,10 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -46,6 +43,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.db.LocalLlmModelEntity
 import com.example.data.runtime.RealAptEngine
 import com.example.domain.LocalLlmEngine
+import com.example.ui.components.ShellBadge
+import com.example.ui.components.ShellSectionCard
+import com.example.ui.theme.LocalShellWindowMetrics
 import com.example.ui.theme.MintMonoFontFamily
 import com.example.ui.theme.MintStatusSuccess
 import com.example.ui.theme.TerminalError
@@ -53,6 +53,7 @@ import com.example.ui.theme.TerminalWarning
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LocalLlmModelsTab(
     uiState: DesktopUiState,
@@ -62,6 +63,7 @@ fun LocalLlmModelsTab(
     val status = uiState.localLlmStatus
     val ram = uiState.deviceRamInfo
     val arm64Ok = LocalLlmEngine.isArm64Supported()
+    val metrics = LocalShellWindowMetrics.current
 
     val ggufPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -70,36 +72,26 @@ fun LocalLlmModelsTab(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
+        modifier = Modifier.fillMaxSize().padding(if (metrics.isCompact) 10.dp else 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-            ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
+            ShellSectionCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text("Moteur local llama.cpp (GGUF)", style = MaterialTheme.typography.titleSmall)
                         }
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (arm64Ok) MintStatusSuccess.copy(alpha = 0.16f) else TerminalWarning.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = if (arm64Ok) "arm64-v8a prêt" else "ABI non-ARM64",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (arm64Ok) MintStatusSuccess else TerminalWarning,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
+                        ShellBadge(
+                            text = if (arm64Ok) "arm64-v8a prêt" else "ABI non-ARM64",
+                            color = if (arm64Ok) MintStatusSuccess else TerminalWarning
+                        )
                     }
 
                     val ramUsed = (ram.totalMb - ram.availableMb).coerceAtLeast(0L)
@@ -116,7 +108,7 @@ fun LocalLlmModelsTab(
                             Icon(Icons.Rounded.Warning, contentDescription = null, tint = TerminalWarning, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "L'exécution native GGUF nécessite un appareil ARM64. Sur émulateur x86_64, utilisez l'onglet Serveur Ollama / API.",
+                                text = "L'exécution native GGUF nécessite un appareil ARM64. Sur émulateur x86_64, utilisez l'onglet Ollama API.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TerminalWarning
                             )
@@ -127,7 +119,10 @@ fun LocalLlmModelsTab(
                         Text(err, style = MaterialTheme.typography.bodySmall, color = TerminalError)
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         OutlinedButton(
                             onClick = { ggufPicker.launch(arrayOf("*/*")) },
                             modifier = Modifier.testTag("import_gguf_button")
@@ -178,6 +173,7 @@ private fun DesktopViewModel.deleteModelIfConfirmed(model: LocalLlmModelEntity) 
     deleteLocalModel(model)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LocalModelCard(
     model: LocalLlmModelEntity,
@@ -196,20 +192,14 @@ private fun LocalModelCard(
     val sizeLabel = RealAptEngine.formatBytes(model.expectedSizeBytes)
     val ramWarning = availableRamMb < (model.minRamMb / 2L)
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            1.dp,
-            if (isLoaded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-        )
-    ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
+    ShellSectionCard(accentBorder = isLoaded) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.padding(end = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(model.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         if (isLoaded) {
@@ -223,17 +213,10 @@ private fun LocalModelCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (model.isDownloaded) MintStatusSuccess.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(
-                        text = if (model.isDownloaded) "Sur appareil" else "À télécharger",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (model.isDownloaded) MintStatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
+                ShellBadge(
+                    text = if (model.isDownloaded) "Sur appareil" else "À télécharger",
+                    color = if (model.isDownloaded) MintStatusSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
             if (ramWarning) {
@@ -259,10 +242,10 @@ private fun LocalModelCard(
                     }
                 }
             } else {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (!model.isDownloaded) {
                         Button(

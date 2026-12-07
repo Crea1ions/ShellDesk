@@ -6,6 +6,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -50,6 +52,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +63,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -71,11 +82,11 @@ import com.example.R
 import com.example.model.DesktopEnvironment
 import com.example.model.LinuxFileNode
 import com.example.model.MintAppId
-import com.example.model.PanelPosition
 import com.example.model.WallpaperPreset
 import com.example.model.WindowStateMode
 import com.example.ui.apps.AppWindowContent
 import com.example.ui.components.desktopContextClickable
+import com.example.ui.theme.ShellTheme
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
 
@@ -109,7 +120,58 @@ fun MintDesktopRoot(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown || uiState.isLocked || !uiState.stackConfig.hasCompletedSetup) {
+                    return@onPreviewKeyEvent false
+                }
+                val ctrl = keyEvent.isCtrlPressed
+                val alt = keyEvent.isAltPressed
+                val meta = keyEvent.isMetaPressed
+                when {
+                    alt && keyEvent.key == Key.Tab -> {
+                        viewModel.cycleActiveWindow()
+                        true
+                    }
+                    ctrl && keyEvent.key == Key.W -> {
+                        viewModel.closeActiveWindow()
+                        true
+                    }
+                    ctrl && keyEvent.key == Key.M -> {
+                        viewModel.minimizeActiveWindow()
+                        true
+                    }
+                    ctrl && keyEvent.key == Key.F -> {
+                        val activeWin = uiState.windows.firstOrNull { it.id == uiState.activeWindowId }
+                        if (activeWin?.appId == MintAppId.FILES) {
+                            viewModel.setFileSearchActive(true, windowId = activeWin.id)
+                            true
+                        } else false
+                    }
+                    ctrl && keyEvent.key == Key.S -> {
+                        val activeWin = uiState.windows.firstOrNull { it.id == uiState.activeWindowId }
+                        if (activeWin?.appId == MintAppId.EDITOR) {
+                            viewModel.saveEditorFile(windowId = activeWin.id)
+                            true
+                        } else false
+                    }
+                    (ctrl || meta) && keyEvent.key == Key.One -> { viewModel.switchWorkspace(1); true }
+                    (ctrl || meta) && keyEvent.key == Key.Two -> { viewModel.switchWorkspace(2); true }
+                    (ctrl || meta) && keyEvent.key == Key.Three -> { viewModel.switchWorkspace(3); true }
+                    (ctrl || meta) && keyEvent.key == Key.Four -> { viewModel.switchWorkspace(4); true }
+                    keyEvent.key == Key.Escape -> {
+                        when {
+                            uiState.isMenuOpen -> { viewModel.toggleMenu(false); true }
+                            uiState.isNotificationCenterOpen -> { viewModel.toggleNotificationCenter(false); true }
+                            else -> false
+                        }
+                    }
+                    else -> false
+                }
+            }
+    ) {
         val widthDp = maxWidth.value
         val heightDp = maxHeight.value
         LaunchedEffect(widthDp, heightDp) {
@@ -123,7 +185,7 @@ fun MintDesktopRoot(
             primaryAccent = MaterialTheme.colorScheme.primary
         )
 
-        // 2. Unified Workspace Shell: Sidebar (open tabs top, user shortcuts, bottom menu) + Stage + Discreet Bottom Bar
+        // 2. Unified Workspace Shell: Responsive Sidebar + Stage + Discreet Bottom Bar
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -136,21 +198,22 @@ fun MintDesktopRoot(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                UnifiedWorkspaceSidebar(
-                    uiState = uiState,
-                    onSwitchWorkspace = { viewModel.switchWorkspace(it) },
-                    onSelectWindow = { win ->
-                        if (win.id == uiState.activeWindowId && win.stateMode != WindowStateMode.MINIMIZED) {
-                            viewModel.minimizeWindow(win.id)
-                        } else {
-                            viewModel.focusWindow(win.id)
-                        }
-                    },
-                    onCloseWindow = { viewModel.closeWindow(it) },
-                    onMoveWindowToWorkspace = { id, ws -> viewModel.moveWindowToWorkspace(id, ws) },
-                    onOpenApp = { viewModel.openApp(it) },
-                    onTogglePinApp = { viewModel.togglePinApp(it) }
-                )
+                AnimatedVisibility(
+                    visible = uiState.isSidebarVisible,
+                    enter = fadeIn() + slideInHorizontally(initialOffsetX = { -it }),
+                    exit = fadeOut() + slideOutHorizontally(targetOffsetX = { -it })
+                ) {
+                    UnifiedWorkspaceSidebar(
+                        uiState = uiState,
+                        onSwitchWorkspace = { viewModel.switchWorkspace(it) },
+                        onSelectWindow = { win -> viewModel.selectOrToggleWindow(win.id) },
+                        onCloseWindow = { viewModel.closeWindow(it) },
+                        onMoveWindowToWorkspace = { id, ws -> viewModel.moveWindowToWorkspace(id, ws) },
+                        onOpenApp = { viewModel.openApp(it) },
+                        onOpenNewWindow = { viewModel.openNewWindow(it) },
+                        onTogglePinApp = { viewModel.togglePinApp(it) }
+                    )
+                }
 
                 BoxWithConstraints(
                     modifier = Modifier
@@ -159,6 +222,10 @@ fun MintDesktopRoot(
                 ) {
                     val stageWidthDp = maxWidth.value
                     val stageHeightDp = maxHeight.value
+
+                    LaunchedEffect(stageWidthDp, stageHeightDp) {
+                        viewModel.updateStageViewport(stageWidthDp, stageHeightDp)
+                    }
 
                     ClassicLinuxDesktopIcons(
                         uiState = uiState,
@@ -193,35 +260,41 @@ fun MintDesktopRoot(
 
                     val visibleWindows = uiState.windows
                         .filter { it.workspace == uiState.currentWorkspace && it.stateMode != WindowStateMode.MINIMIZED }
-                        .sortedBy { it.zIndex }
 
-                    visibleWindows.forEach { window ->
-                        FloatingDesktopWindowCard(
-                            window = window,
-                            isActive = window.id == uiState.activeWindowId,
-                            desktopEnvironment = activeDesktopEnv,
-                            stageWidthDp = stageWidthDp,
-                            stageHeightDp = stageHeightDp,
-                            onFocus = { viewModel.focusWindow(window.id) },
-                            onMinimize = { viewModel.minimizeWindow(window.id) },
-                            onToggleMaximize = { viewModel.toggleMaximizeWindow(window.id) },
-                            onClose = { viewModel.closeWindow(window.id) },
-                            onMoveToWorkspace = { ws -> viewModel.moveWindowToWorkspace(window.id, ws) },
-                            onDrag = { dx, dy -> viewModel.moveWindow(window.id, dx, dy) },
-                            onResize = { dw, dh -> viewModel.resizeWindow(window.id, dw, dh) }
-                        ) {
-                            AppWindowContent(window = window, uiState = uiState, viewModel = viewModel)
+                    // Dedicated window stage container so window zIndex only orders windows relative to each other
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        visibleWindows.forEach { window ->
+                            key(window.id) {
+                                FloatingDesktopWindowCard(
+                                    window = window,
+                                    isActive = window.id == uiState.activeWindowId,
+                                    desktopEnvironment = activeDesktopEnv,
+                                    stageWidthDp = stageWidthDp,
+                                    stageHeightDp = stageHeightDp,
+                                    onFocus = { viewModel.focusWindow(window.id) },
+                                    onMinimize = { viewModel.minimizeWindow(window.id) },
+                                    onToggleMaximize = { viewModel.toggleMaximizeWindow(window.id) },
+                                    onClose = { viewModel.closeWindow(window.id) },
+                                    onMoveToWorkspace = { ws -> viewModel.moveWindowToWorkspace(window.id, ws) },
+                                    onDrag = { dx, dy -> viewModel.moveWindow(window.id, dx, dy) },
+                                    onResizeDirectional = { dl, dt, dr, db ->
+                                        viewModel.resizeWindowDirectional(window.id, dl, dt, dr, db)
+                                    }
+                                ) {
+                                    AppWindowContent(window = window, uiState = uiState, viewModel = viewModel)
+                                }
+                            }
                         }
                     }
 
                     // Minimalist stylish dropdown menu anchored above the bottom-left Menu button
                     androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.isMenuOpen,
-                        enter = fadeIn() + slideInVertically(
-                            initialOffsetY = { it / 5 },
+                        enter = fadeIn() + scaleIn(initialScale = 0.96f) + slideInVertically(
+                            initialOffsetY = { it / 6 },
                             animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
                         ),
-                        exit = fadeOut(),
+                        exit = fadeOut() + scaleOut(targetScale = 0.96f),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(10.dp)
@@ -240,8 +313,8 @@ fun MintDesktopRoot(
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.isNotificationCenterOpen,
-                        enter = fadeIn() + slideInVertically(initialOffsetY = { it / 5 }),
-                        exit = fadeOut(),
+                        enter = fadeIn() + scaleIn(initialScale = 0.96f) + slideInVertically(initialOffsetY = { it / 6 }),
+                        exit = fadeOut() + scaleOut(targetScale = 0.96f),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(10.dp)
@@ -261,7 +334,8 @@ fun MintDesktopRoot(
                     ) { data ->
                         Snackbar(
                             snackbarData = data,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(10.dp),
+                            containerColor = ShellTheme.tokens.overlaySurface,
                             contentColor = MaterialTheme.colorScheme.onSurface
                         )
                     }
@@ -279,6 +353,7 @@ fun MintDesktopRoot(
             DiscreetBottomBar(
                 uiState = uiState,
                 onToggleMenu = { viewModel.toggleMenu() },
+                onToggleSidebar = { viewModel.toggleSidebarVisible() },
                 onToggleKeyboard = { viewModel.toggleVirtualKeyboard() },
                 onToggleNotifications = { viewModel.toggleNotificationCenter() },
                 onOpenMonitor = { viewModel.openApp(MintAppId.MONITOR) },

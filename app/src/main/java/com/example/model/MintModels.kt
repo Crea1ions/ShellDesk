@@ -80,6 +80,25 @@ enum class MintAppId(
     DISPLAY("Écrans", "Résolution, échelle et sorties", "Préférences", "app_display")
 }
 
+fun MintAppId.supportsMultipleWindows(): Boolean = when (this) {
+    MintAppId.FILES, MintAppId.TERMINAL, MintAppId.EDITOR -> true
+    else -> false
+}
+
+fun MintAppId.minWindowWidthDp(): Float = when (this) {
+    MintAppId.TERMINAL -> 260f
+    MintAppId.FILES, MintAppId.EDITOR -> 270f
+    MintAppId.CODE_IDE, MintAppId.IMAGE_EDITOR -> 290f
+    MintAppId.BROWSER, MintAppId.REMOTE_DESKTOP -> 280f
+    else -> 260f
+}
+
+fun MintAppId.minWindowHeightDp(): Float = when (this) {
+    MintAppId.TERMINAL -> 180f
+    MintAppId.IMAGE_EDITOR, MintAppId.CODE_IDE -> 240f
+    else -> 210f
+}
+
 enum class WindowStateMode {
     NORMAL,
     MAXIMIZED,
@@ -97,7 +116,10 @@ data class DesktopWindow(
     val widthDp: Float = 540f,
     val heightDp: Float = 400f,
     val zIndex: Int = 1,
-    val targetPath: String? = null
+    val targetPath: String? = null,
+    val minWidthDp: Float = appId.minWindowWidthDp(),
+    val minHeightDp: Float = appId.minWindowHeightDp(),
+    val wasMaximizedBeforeMinimize: Boolean = false
 )
 
 data class LinuxFileNode(

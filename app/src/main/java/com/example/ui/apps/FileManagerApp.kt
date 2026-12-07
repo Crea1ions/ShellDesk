@@ -1,8 +1,13 @@
 package com.example.ui.apps
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,12 +25,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -48,9 +53,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,24 +63,54 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.DesktopWindow
 import com.example.model.LinuxFileNode
 import com.example.model.MintAppId
+import com.example.ui.components.ShellBadge
+import com.example.ui.components.ShellEmptyState
+import com.example.ui.components.ShellIconButton
+import com.example.ui.components.ShellToolbarAction
+import com.example.ui.components.ShellWindowToolbar
 import com.example.ui.components.desktopContextClickable
+import com.example.ui.theme.LocalShellWindowMetrics
 import com.example.ui.theme.MintMonoFontFamily
+import com.example.ui.theme.ShellRadius
+import com.example.ui.theme.ShellTheme
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
 
 @Composable
 fun FileManagerApp(
     uiState: DesktopUiState,
-    viewModel: DesktopViewModel
+    viewModel: DesktopViewModel,
+    window: DesktopWindow? = null
 ) {
     val home = "/home/${uiState.activeProfile.username}"
+    val windowId = window?.id
+    val winState = if (windowId != null) uiState.fileStateFor(windowId) else uiState.fileStateFor("default")
+    val metrics = LocalShellWindowMetrics.current
+    val tokens = ShellTheme.tokens
+    val isWindowFocused = window == null || uiState.activeWindowId == window.id
+
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showNewFileDialog by remember { mutableStateOf(false) }
     var showBgContextMenu by remember { mutableStateOf(false) }
@@ -83,16 +118,33 @@ fun FileManagerApp(
     var moveTarget by remember { mutableStateOf<LinuxFileNode?>(null) }
     var propertiesTarget by remember { mutableStateOf<LinuxFileNode?>(null) }
 
-    val displayedNodes = if (uiState.fileSearchQuery.isNotBlank()) {
-        uiState.fileSearchResults
+    val stageFocusRequester = remember { FocusRequester() }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    val anyDialogOpen = showNewFolderDialog || showNewFileDialog || renameTarget != null || moveTarget != null || propertiesTarget != null
+
+    LaunchedEffect(winState.isSearchActive) {
+        if (winState.isSearchActive) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(isWindowFocused, winState.isSearchActive, anyDialogOpen) {
+        if (isWindowFocused && !winState.isSearchActive && !anyDialogOpen) {
+            runCatching { stageFocusRequester.requestFocus() }
+        }
+    }
+
+    val displayedNodes = if (winState.isSearchActive && winState.searchQuery.isNotBlank()) {
+        winState.searchResults
     } else {
-        uiState.fileNodes
+        winState.nodes
     }
 
     fun openNodeAction(node: LinuxFileNode) {
         val lower = node.name.lowercase()
         when {
-            node.isDirectory -> viewModel.navigateFiles(node.virtualPath)
+            node.isDirectory -> viewModel.navigateFiles(node.virtualPath, windowId = windowId)
             lower.endsWith(".deb") -> viewModel.installDebFromPath(node.virtualPath)
             lower.endsWith(".zip") -> viewModel.extractZipNode(node.virtualPath)
             lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") || lower.endsWith(".bmp") ->
@@ -105,150 +157,217 @@ fun FileManagerApp(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Navigation & Action Toolbar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { viewModel.navigateFilesUp() },
-                enabled = uiState.fileBrowserPath != "/",
-                modifier = Modifier.testTag("files_up_button")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Dossier parent")
-            }
-            IconButton(onClick = { viewModel.navigateFiles(home) }) {
-                Icon(Icons.Rounded.Home, contentDescription = "Dossier personnel")
-            }
-            Text(
-                text = uiState.fileBrowserPath,
-                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MintMonoFontFamily),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 6.dp)
+    val toolbarActions = buildList {
+        add(
+            ShellToolbarAction(
+                icon = Icons.Rounded.Search,
+                label = "Rechercher dans ce dossier (ou tapez au clavier)",
+                onClick = {
+                    viewModel.setFileSearchActive(!winState.isSearchActive, windowId = windowId)
+                },
+                highlighted = winState.isSearchActive,
+                testTag = "files_search_toggle_button",
+                showInCompact = true
             )
-            if (uiState.clipboardPath != null) {
-                IconButton(onClick = { viewModel.pasteClipboard() }, modifier = Modifier.testTag("files_paste_button")) {
-                    Icon(Icons.Rounded.ContentPaste, contentDescription = "Coller", tint = MaterialTheme.colorScheme.primary)
-                }
-            }
-            IconButton(onClick = { showNewFolderDialog = true }, modifier = Modifier.testTag("files_new_folder_button")) {
-                Icon(Icons.Rounded.CreateNewFolder, contentDescription = "Nouveau dossier")
-            }
-            IconButton(onClick = { showNewFileDialog = true }, modifier = Modifier.testTag("files_new_file_button")) {
-                Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = "Nouveau fichier")
-            }
-            IconButton(onClick = { viewModel.toggleHiddenFiles() }) {
-                Icon(
-                    imageVector = if (uiState.showHiddenFiles) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                    contentDescription = "Fichiers cachés"
+        )
+        if (uiState.clipboardPath != null) {
+            add(
+                ShellToolbarAction(
+                    icon = Icons.Rounded.ContentPaste,
+                    label = "Coller ici",
+                    onClick = { viewModel.pasteClipboard(windowId = windowId) },
+                    tint = MaterialTheme.colorScheme.primary,
+                    testTag = "files_paste_button",
+                    showInCompact = true
                 )
-            }
-            IconButton(onClick = { viewModel.toggleFileGridView() }) {
-                Icon(
-                    imageVector = if (uiState.fileGridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                    contentDescription = "Changer la vue"
-                )
-            }
-            IconButton(onClick = { viewModel.openTerminalAt(uiState.fileBrowserPath) }) {
-                Icon(Icons.Rounded.Terminal, contentDescription = "Ouvrir un terminal ici", tint = MaterialTheme.colorScheme.primary)
-            }
+            )
         }
+        add(
+            ShellToolbarAction(
+                icon = Icons.Rounded.CreateNewFolder,
+                label = "Nouveau dossier",
+                onClick = { showNewFolderDialog = true },
+                testTag = "files_new_folder_button",
+                showInCompact = false
+            )
+        )
+        add(
+            ShellToolbarAction(
+                icon = Icons.AutoMirrored.Rounded.NoteAdd,
+                label = "Nouveau fichier",
+                onClick = { showNewFileDialog = true },
+                testTag = "files_new_file_button",
+                showInCompact = false
+            )
+        )
+        add(
+            ShellToolbarAction(
+                icon = if (winState.showHiddenFiles) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                label = if (winState.showHiddenFiles) "Masquer les fichiers cachés" else "Afficher les fichiers cachés",
+                onClick = { viewModel.toggleHiddenFiles(windowId = windowId) },
+                highlighted = winState.showHiddenFiles,
+                showInCompact = false
+            )
+        )
+        add(
+            ShellToolbarAction(
+                icon = if (winState.gridView) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                label = if (winState.gridView) "Vue liste" else "Vue grille",
+                onClick = { viewModel.toggleFileGridView(windowId = windowId) },
+                showInCompact = false
+            )
+        )
+        add(
+            ShellToolbarAction(
+                icon = Icons.Rounded.Terminal,
+                label = "Ouvrir un terminal ici",
+                onClick = { viewModel.openTerminalAt(winState.currentPath) },
+                tint = MaterialTheme.colorScheme.primary,
+                showInCompact = false
+            )
+        )
+    }
 
-        // Quick-access Places Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            listOf(
-                "Personnel" to home,
-                "Projets" to "$home/Projets",
-                "Bureau" to "$home/Bureau",
-                "Documents" to "$home/Documents",
-                "Images" to "$home/Images",
-                "Téléchargements" to "$home/Téléchargements",
-                "Scripts" to "$home/Scripts",
-                "/etc" to "/etc",
-                "Racine /" to "/"
-            ).forEach { (label, path) ->
-                val selected = uiState.fileBrowserPath == path
-                Surface(
-                    onClick = { viewModel.navigateFiles(path) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { keyEvent ->
+                if (!isWindowFocused || anyDialogOpen || keyEvent.type != KeyEventType.KeyDown) {
+                    return@onPreviewKeyEvent false
                 }
+                if (keyEvent.key == Key.Escape && winState.isSearchActive) {
+                    viewModel.setFileSearchActive(false, windowId = windowId)
+                    return@onPreviewKeyEvent true
+                }
+                if (!winState.isSearchActive && !keyEvent.isCtrlPressed && !keyEvent.isAltPressed && !keyEvent.isMetaPressed) {
+                    val cp = keyEvent.utf16CodePoint
+                    if (cp > 0x20 && !Character.isISOControl(cp) && (Character.isLetterOrDigit(cp) || cp == '.'.code || cp == '-'.code || cp == '_'.code)) {
+                        val initial = String(Character.toChars(cp))
+                        viewModel.setFileSearchActive(true, initialQuery = initial, windowId = windowId)
+                        return@onPreviewKeyEvent true
+                    }
+                }
+                false
             }
-        }
-
-        OutlinedTextField(
-            value = uiState.fileSearchQuery,
-            onValueChange = { viewModel.searchFiles(it) },
-            placeholder = { Text("Rechercher dans ${uiState.fileBrowserPath}...") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            singleLine = true,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        // Unified Responsive Navigation & Action Toolbar
+        ShellWindowToolbar(
+            leadingContent = {
+                ShellIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Dossier parent",
+                    enabled = winState.currentPath != "/",
+                    onClick = { viewModel.navigateFilesUp(windowId = windowId) },
+                    modifier = Modifier.testTag("files_up_button")
+                )
+                ShellIconButton(
+                    icon = Icons.Rounded.Home,
+                    contentDescription = "Dossier personnel",
+                    onClick = { viewModel.navigateFiles(home, windowId = windowId) }
+                )
+            },
+            centerContent = {
+                Text(
+                    text = winState.currentPath,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MintMonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+            },
+            actions = toolbarActions
         )
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        // Contextual Window-Scoped Search Bar (hidden by default; triggered by typing or toolbar button)
+        AnimatedVisibility(
+            visible = winState.isSearchActive,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().background(tokens.toolbarSurface)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = winState.searchQuery,
+                        onValueChange = { viewModel.searchFiles(it, windowId = windowId) },
+                        placeholder = {
+                            Text(
+                                "Rechercher dans ${winState.currentPath.substringAfterLast('/').ifEmpty { "/" }}…",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { viewModel.setFileSearchActive(false, windowId = windowId) },
+                                modifier = Modifier.testTag("files_search_close_button")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Fermer la recherche", modifier = Modifier.size(18.dp))
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(ShellRadius.sm),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(searchFocusRequester)
+                            .testTag("files_contextual_search_input")
+                    )
+                    if (winState.searchQuery.isNotBlank()) {
+                        ShellBadge(text = "${winState.searchResults.size}")
+                    }
+                }
+                HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
+            }
+        }
 
-        // Content stage with background right-click / long-press context menu
+        // Content stage with background right-click / long-press context menu & keyboard focus target
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .focusRequester(stageFocusRequester)
+                .focusable()
+                .onKeyEvent { keyEvent ->
+                    if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Backspace && !winState.isSearchActive) {
+                        viewModel.navigateFilesUp(windowId = windowId)
+                        true
+                    } else false
+                }
                 .desktopContextClickable(
-                    onClick = {},
+                    onClick = { runCatching { stageFocusRequester.requestFocus() } },
                     onContextMenu = { showBgContextMenu = true }
                 )
+                .testTag("files_stage_container")
         ) {
             if (displayedNodes.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = if (uiState.fileSearchQuery.isNotBlank()) "Aucun fichier trouvé" else "Ce dossier est vide",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Clic droit ou appui long pour créer un élément",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = { showNewFileDialog = true }) { Text("Créer un document") }
-                    }
-                }
-            } else if (uiState.fileGridView) {
+                ShellEmptyState(
+                    icon = if (winState.isSearchActive && winState.searchQuery.isNotBlank()) Icons.Rounded.Search else Icons.Rounded.Folder,
+                    title = if (winState.isSearchActive && winState.searchQuery.isNotBlank()) "Aucun fichier trouvé" else "Ce dossier est vide",
+                    subtitle = if (winState.isSearchActive && winState.searchQuery.isNotBlank()) {
+                        "Aucun résultat pour « ${winState.searchQuery} » dans ce dossier"
+                    } else {
+                        "Clic droit ou appui long pour créer un élément • Tapez pour rechercher"
+                    },
+                    actionLabel = if (!winState.isSearchActive) "Créer un document" else "Effacer la recherche",
+                    onAction = {
+                        if (winState.isSearchActive) viewModel.setFileSearchActive(false, windowId = windowId)
+                        else showNewFileDialog = true
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (winState.gridView) {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 114.dp),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    columns = GridCells.Adaptive(minSize = if (metrics.isCompact) 96.dp else 114.dp),
+                    contentPadding = PaddingValues(if (metrics.isCompact) 8.dp else 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (metrics.isCompact) 8.dp else 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (metrics.isCompact) 8.dp else 10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(displayedNodes, key = { it.virtualPath }) { node ->
@@ -300,23 +419,23 @@ fun FileManagerApp(
                 DropdownMenuItem(text = { Text("Nouveau dossier") }, onClick = { showBgContextMenu = false; showNewFolderDialog = true })
                 DropdownMenuItem(text = { Text("Nouveau document") }, onClick = { showBgContextMenu = false; showNewFileDialog = true })
                 if (uiState.clipboardPath != null) {
-                    DropdownMenuItem(text = { Text("Coller ici") }, onClick = { showBgContextMenu = false; viewModel.pasteClipboard() })
+                    DropdownMenuItem(text = { Text("Coller ici") }, onClick = { showBgContextMenu = false; viewModel.pasteClipboard(windowId = windowId) })
                 }
-                DropdownMenuItem(text = { Text("Ouvrir un terminal ici") }, onClick = { showBgContextMenu = false; viewModel.openTerminalAt(uiState.fileBrowserPath) })
+                DropdownMenuItem(text = { Text("Ouvrir un terminal ici") }, onClick = { showBgContextMenu = false; viewModel.openTerminalAt(winState.currentPath) })
             }
         }
     }
 
     if (showNewFolderDialog) {
         SingleInputDialog("Nouveau dossier", "Nom du dossier", "Nouveau_dossier", { showNewFolderDialog = false }) {
-            viewModel.createFolder(it)
+            viewModel.createFolder(it, windowId = windowId)
             showNewFolderDialog = false
         }
     }
 
     if (showNewFileDialog) {
         SingleInputDialog("Nouveau fichier", "Nom du fichier", "note.txt", { showNewFileDialog = false }) {
-            viewModel.createDocument(it)
+            viewModel.createDocument(it, windowId = windowId)
             showNewFileDialog = false
         }
     }
@@ -334,7 +453,7 @@ fun FileManagerApp(
             homePath = home,
             onDismiss = { moveTarget = null },
             onConfirmMove = { destDir ->
-                viewModel.moveFileNode(target.virtualPath, destDir)
+                viewModel.moveFileNode(target.virtualPath, destDir, windowId = windowId)
                 moveTarget = null
             }
         )

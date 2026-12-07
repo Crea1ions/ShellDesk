@@ -2,6 +2,8 @@ package com.example.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -19,15 +21,16 @@ fun Modifier.desktopContextClickable(
     onContextMenu: () -> Unit
 ): Modifier = composed {
     val haptics = LocalHapticFeedback.current
+    val currentOnContextMenu by rememberUpdatedState(onContextMenu)
     this
-        .pointerInput(onContextMenu) {
+        .pointerInput(Unit) {
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent()
                     if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
                         event.changes.forEach { it.consume() }
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onContextMenu()
+                        currentOnContextMenu()
                     }
                 }
             }
@@ -36,7 +39,7 @@ fun Modifier.desktopContextClickable(
             onClick = onClick,
             onLongClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                onContextMenu()
+                currentOnContextMenu()
             }
         )
 }

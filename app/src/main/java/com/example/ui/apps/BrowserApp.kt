@@ -45,6 +45,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.ui.components.ShellIconButton
+import com.example.ui.components.ShellToolbarAction
+import com.example.ui.components.ShellWindowToolbar
+import com.example.ui.theme.ShellRadius
+import com.example.ui.theme.ShellTheme
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
 import java.net.URLEncoder
@@ -59,8 +64,15 @@ fun BrowserApp(
     var loadProgress by remember { mutableIntStateOf(100) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var lastLoadedExternalUrl by remember { mutableStateOf(uiState.browserUrl) }
+    val tokens = ShellTheme.tokens
+    val isDark = uiState.activeProfile.darkTheme
 
-    val firefoxSearchHomeHtml = remember(uiState.activeProfile.username, uiState.networkStatus.transportFr) {
+    val firefoxSearchHomeHtml = remember(uiState.activeProfile.username, uiState.networkStatus.transportFr, isDark) {
+        val bgCss = if (isDark) "radial-gradient(circle at top, #232732 0%, #17191F 60%, #121418 100%)" else "radial-gradient(circle at top, #F8FAFC 0%, #EEF2F6 100%)"
+        val fgCss = if (isDark) "#F3F5F8" else "#15171C"
+        val mutedCss = if (isDark) "#9AA3B2" else "#5A6372"
+        val cardBg = if (isDark) "#1F232B" else "#FFFFFF"
+        val borderCss = if (isDark) "#323844" else "#D5DCE6"
         """
         <!DOCTYPE html>
         <html lang="fr">
@@ -69,12 +81,12 @@ fun BrowserApp(
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>Navigateur Web — Recherche</title>
         <style>
-          :root { color-scheme: dark; }
+          :root { color-scheme: ${if (isDark) "dark" else "light"}; }
           * { box-sizing: border-box; }
           body {
             font-family: system-ui, -apple-system, sans-serif;
-            background: radial-gradient(circle at top, #2c2740 0%, #1c1b22 55%, #16171a 100%);
-            color: #fbfbfe;
+            background: $bgCss;
+            color: $fgCss;
             margin: 0;
             padding: 24px 16px;
             min-height: 100vh;
@@ -95,18 +107,18 @@ fun BrowserApp(
             margin-bottom: 20px;
           }
           .brand-title {
-            font-size: 28px;
+            font-size: 26px;
             font-weight: 700;
             letter-spacing: -0.5px;
           }
           .search-box {
             display: flex;
             gap: 8px;
-            background: #2b2a33;
-            border: 1px solid #52525e;
+            background: $cardBg;
+            border: 1px solid $borderCss;
             border-radius: 12px;
             padding: 6px 8px 6px 14px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, ${if (isDark) "0.35" else "0.08"});
           }
           .search-box:focus-within {
             border-color: #87cf3e;
@@ -117,12 +129,12 @@ fun BrowserApp(
             border: none;
             outline: none;
             background: transparent;
-            color: #fbfbfe;
+            color: $fgCss;
             font-size: 16px;
             min-width: 0;
           }
           button.go {
-            background: linear-gradient(135deg, #ff7139, #ff298a);
+            background: linear-gradient(135deg, #5ea529, #2ec4b6);
             color: #fff;
             border: none;
             border-radius: 8px;
@@ -139,9 +151,9 @@ fun BrowserApp(
             margin-top: 12px;
           }
           .engine-btn {
-            background: #2b2a33;
-            color: #cfcfd8;
-            border: 1px solid #42414d;
+            background: $cardBg;
+            color: $mutedCss;
+            border: 1px solid $borderCss;
             border-radius: 999px;
             padding: 5px 12px;
             font-size: 12px;
@@ -150,7 +162,7 @@ fun BrowserApp(
           .engine-btn.active {
             background: rgba(135, 207, 62, 0.18);
             border-color: #87cf3e;
-            color: #87cf3e;
+            color: #5ea529;
             font-weight: 600;
           }
           .shortcuts {
@@ -163,13 +175,13 @@ fun BrowserApp(
           }
           .tile {
             display: block;
-            background: #2b2a33;
-            border: 1px solid #3d3c47;
+            background: $cardBg;
+            border: 1px solid $borderCss;
             border-radius: 12px;
             padding: 12px 10px;
             text-align: center;
             text-decoration: none;
-            color: #fbfbfe;
+            color: $fgCss;
             font-size: 13px;
             font-weight: 600;
           }
@@ -177,13 +189,13 @@ fun BrowserApp(
             display: block;
             font-size: 11px;
             font-weight: 400;
-            color: #9f9fad;
+            color: $mutedCss;
             margin-top: 4px;
           }
           .status {
             margin-top: 24px;
             font-size: 12px;
-            color: #9f9fad;
+            color: $mutedCss;
           }
         </style>
         </head>
@@ -294,56 +306,59 @@ fun BrowserApp(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { if (webViewRef?.canGoBack() == true) webViewRef?.goBack() },
-                modifier = Modifier.testTag("browser_back_button")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Précédent")
-            }
-            IconButton(
-                onClick = { if (webViewRef?.canGoForward() == true) webViewRef?.goForward() },
-                modifier = Modifier.testTag("browser_forward_button")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Suivant")
-            }
-            IconButton(
-                onClick = {
-                    if (addressInput == "about:home") {
-                        webViewRef?.loadDataWithBaseURL("https://about.home/", firefoxSearchHomeHtml, "text/html", "utf-8", null)
-                    } else {
-                        webViewRef?.reload()
-                    }
-                },
-                modifier = Modifier.testTag("browser_refresh_button")
-            ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Actualiser")
-            }
-            IconButton(
-                onClick = { navigateTo("about:home") },
-                modifier = Modifier.testTag("browser_home_button")
-            ) {
-                Icon(Icons.Rounded.Home, contentDescription = "Accueil Navigateur")
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            OutlinedTextField(
-                value = addressInput,
-                onValueChange = { addressInput = it },
-                singleLine = true,
-                placeholder = { Text("Rechercher ou saisir une adresse...") },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { navigateTo(addressInput) }),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("browser_url_input")
+        ShellWindowToolbar(
+            leadingContent = {
+                ShellIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Précédent",
+                    onClick = { if (webViewRef?.canGoBack() == true) webViewRef?.goBack() },
+                    modifier = Modifier.testTag("browser_back_button")
+                )
+                ShellIconButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = "Suivant",
+                    onClick = { if (webViewRef?.canGoForward() == true) webViewRef?.goForward() },
+                    modifier = Modifier.testTag("browser_forward_button")
+                )
+            },
+            centerContent = {
+                OutlinedTextField(
+                    value = addressInput,
+                    onValueChange = { addressInput = it },
+                    singleLine = true,
+                    placeholder = { Text("Rechercher ou URL…") },
+                    shape = RoundedCornerShape(ShellRadius.sm),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { navigateTo(addressInput) }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .testTag("browser_url_input")
+                )
+            },
+            actions = listOf(
+                ShellToolbarAction(
+                    icon = Icons.Rounded.Refresh,
+                    label = "Actualiser",
+                    onClick = {
+                        if (addressInput == "about:home") {
+                            webViewRef?.loadDataWithBaseURL("https://about.home/", firefoxSearchHomeHtml, "text/html", "utf-8", null)
+                        } else {
+                            webViewRef?.reload()
+                        }
+                    },
+                    testTag = "browser_refresh_button",
+                    showInCompact = false
+                ),
+                ShellToolbarAction(
+                    icon = Icons.Rounded.Home,
+                    label = "Accueil Navigateur",
+                    onClick = { navigateTo("about:home") },
+                    testTag = "browser_home_button",
+                    showInCompact = false
+                )
             )
-        }
+        )
 
         if (loadProgress in 1..99) {
             LinearProgressIndicator(
@@ -357,8 +372,9 @@ fun BrowserApp(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(tokens.toolbarSurface)
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             listOf(
@@ -370,19 +386,20 @@ fun BrowserApp(
             ).forEach { (title, url) ->
                 Surface(
                     onClick = { navigateTo(url) },
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
+                    shape = RoundedCornerShape(ShellRadius.xs),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    border = ShellTheme.hairlineBorder()
                 ) {
                     Text(
                         title,
                         style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
 
         AndroidView(
             factory = { ctx ->

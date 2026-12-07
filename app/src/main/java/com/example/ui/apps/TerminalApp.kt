@@ -51,6 +51,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
@@ -62,6 +68,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.DesktopWindow
 import com.example.model.TerminalLineType
 import com.example.ui.theme.MintMonoFontFamily
 import com.example.ui.theme.TerminalBg
@@ -76,8 +83,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun TerminalApp(
     uiState: DesktopUiState,
-    viewModel: DesktopViewModel
+    viewModel: DesktopViewModel,
+    window: DesktopWindow? = null
 ) {
+    val windowId = window?.id
+    val termState = if (windowId != null) uiState.terminalStateFor(windowId) else uiState.terminalStateFor("default")
+
     var inputField by remember { mutableStateOf(TextFieldValue("")) }
     var historyCursor by remember { mutableIntStateOf(-1) }
     val listState = rememberLazyListState()
@@ -85,15 +96,15 @@ fun TerminalApp(
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    val lastLineId = uiState.terminalLines.lastOrNull()?.id
-    LaunchedEffect(lastLineId, uiState.terminalLines.size) {
-        if (uiState.terminalLines.isNotEmpty()) {
-            listState.scrollToItem(uiState.terminalLines.lastIndex)
+    val lastLineId = termState.lines.lastOrNull()?.id
+    LaunchedEffect(lastLineId, termState.lines.size) {
+        if (termState.lines.isNotEmpty()) {
+            listState.scrollToItem(termState.lines.lastIndex)
         }
     }
 
-    val shortCwd = remember(uiState.terminalCwd, uiState.terminalPhysicalHome) {
-        abbreviateCwd(uiState.terminalCwd, uiState.terminalPhysicalHome)
+    val shortCwd = remember(termState.cwd, uiState.terminalPhysicalHome) {
+        abbreviateCwd(termState.cwd, uiState.terminalPhysicalHome)
     }
 
     fun setInputAtEnd(text: String) {
@@ -115,7 +126,29 @@ fun TerminalApp(
         val cmd = inputField.text
         inputField = TextFieldValue("")
         historyCursor = -1
-        viewModel.runTerminalCommand(cmd)
+        viewModel.runTerminalCommand(cmd, windowId = windowId)
+    }
+
+    fun historyUp() {
+        val hist = uiState.terminalHistory
+        if (hist.isNotEmpty()) {
+            val nextIdx = if (historyCursor == -1) hist.lastIndex else (historyCursor - 1).coerceAtLeast(0)
+            historyCursor = nextIdx
+            setInputAtEnd(hist[nextIdx])
+        }
+    }
+
+    fun historyDown() {
+        val hist = uiState.terminalHistory
+        if (hist.isNotEmpty() && historyCursor != -1) {
+            if (historyCursor >= hist.lastIndex) {
+                historyCursor = -1
+                setInputAtEnd("")
+            } else {
+                historyCursor += 1
+                setInputAtEnd(hist[historyCursor])
+            }
+        }
     }
 
     BoxWithConstraints(
@@ -124,7 +157,7 @@ fun TerminalApp(
             .background(TerminalBg)
     ) {
         val isTightHeight = maxHeight < 230.dp
-        val showTopStrip = !isTightHeight || uiState.isTerminalBusy || uiState.terminalExitCode != 0
+        val showTopStrip = !isTightHeight || termState.isBusy || termState.exitCode != 0
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Top bar: running status / exit code + quick commands (tucked automatically on tight IME height)
@@ -137,14 +170,14 @@ fun TerminalApp(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (uiState.isTerminalBusy) {
+                    if (termState.isBusy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(13.dp),
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Surface(
-                            onClick = { viewModel.interruptTerminalCommand() },
+                            onClick = { viewModel.interruptTerminalCommand(windowId = windowId) },
                             shape = RoundedCornerShape(6.dp),
                             color = TerminalError.copy(alpha = 0.22f)
                         ) {
@@ -169,13 +202,13 @@ fun TerminalApp(
                                 )
                             }
                         }
-                    } else if (uiState.terminalExitCode != 0) {
+                    } else if (termState.exitCode != 0) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
                             color = TerminalError.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = "exit ${uiState.terminalExitCode}",
+                                text = "exit ${termState.exitCode}",
                                 style = TextStyle(
                                     fontFamily = MintMonoFontFamily,
                                     fontSize = 11.sp,
@@ -198,7 +231,7 @@ fun TerminalApp(
                             "sh ~/Scripts/sysinfo.sh"
                         ).forEach { quick ->
                             Surface(
-                                onClick = { viewModel.runTerminalCommand(quick) },
+                                onClick = { viewModel.runTerminalCommand(quick, windowId = windowId) },
                                 shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                             ) {
@@ -239,7 +272,7 @@ fun TerminalApp(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        items(uiState.terminalLines, key = { it.id }) { line ->
+                        items(termState.lines, key = { it.id }) { line ->
                             val color = when (line.type) {
                                 TerminalLineType.PROMPT -> MaterialTheme.colorScheme.primary
                                 TerminalLineType.HIGHLIGHT -> MaterialTheme.colorScheme.primary
@@ -277,35 +310,21 @@ fun TerminalApp(
                 ) {
                     VirtualKeyChip("TAB", highlight = true) {
                         scope.launch {
-                            val completed = viewModel.autocompleteTerminal(inputField.text)
+                            val completed = viewModel.autocompleteTerminal(inputField.text, windowId = windowId)
                             setInputAtEnd(completed)
                             focusRequester.requestFocus()
                         }
                     }
                     VirtualKeyChip("^C", isDanger = true) {
-                        viewModel.interruptTerminalCommand()
+                        viewModel.interruptTerminalCommand(windowId = windowId)
                     }
                     VirtualKeyChip("↑") {
-                        val hist = uiState.terminalHistory
-                        if (hist.isNotEmpty()) {
-                            val nextIdx = if (historyCursor == -1) hist.lastIndex else (historyCursor - 1).coerceAtLeast(0)
-                            historyCursor = nextIdx
-                            setInputAtEnd(hist[nextIdx])
-                            focusRequester.requestFocus()
-                        }
+                        historyUp()
+                        focusRequester.requestFocus()
                     }
                     VirtualKeyChip("↓") {
-                        val hist = uiState.terminalHistory
-                        if (hist.isNotEmpty() && historyCursor != -1) {
-                            if (historyCursor >= hist.lastIndex) {
-                                historyCursor = -1
-                                setInputAtEnd("")
-                            } else {
-                                historyCursor += 1
-                                setInputAtEnd(hist[historyCursor])
-                            }
-                            focusRequester.requestFocus()
-                        }
+                        historyDown()
+                        focusRequester.requestFocus()
                     }
                     listOf("~/", "/", "|", "-", ">", "&&", ";").forEach { sym ->
                         VirtualKeyChip(sym) {
@@ -314,14 +333,14 @@ fun TerminalApp(
                         }
                     }
                     VirtualKeyChip("CLR") {
-                        viewModel.runTerminalCommand("clear")
+                        viewModel.runTerminalCommand("clear", windowId = windowId)
                     }
                 }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
 
-            // Active prompt / stdin input bar (right padding clears floating window resize grip)
+            // Active prompt / stdin input bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -330,7 +349,7 @@ fun TerminalApp(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (uiState.isTerminalBusy) "stdin> " else "${uiState.activeProfile.username}@mint:$shortCwd$ ",
+                    text = if (termState.isBusy) "stdin> " else "${uiState.activeProfile.username}@mint:$shortCwd$ ",
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -338,7 +357,7 @@ fun TerminalApp(
                         fontFamily = MintMonoFontFamily,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (uiState.isTerminalBusy) TerminalWarning else MaterialTheme.colorScheme.primary
+                        color = if (termState.isBusy) TerminalWarning else MaterialTheme.colorScheme.primary
                     ),
                     modifier = Modifier.widthIn(max = 138.dp)
                 )
@@ -356,7 +375,7 @@ fun TerminalApp(
                 ) {
                     if (inputField.text.isEmpty()) {
                         Text(
-                            text = if (uiState.isTerminalBusy) "Entrée stdin..." else "Commande Linux / apt...",
+                            text = if (termState.isBusy) "Entrée stdin..." else "Commande Linux / apt...",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
@@ -388,6 +407,39 @@ fun TerminalApp(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
+                            .onPreviewKeyEvent { keyEvent ->
+                                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when {
+                                    keyEvent.isCtrlPressed && keyEvent.key == Key.C -> {
+                                        viewModel.interruptTerminalCommand(windowId = windowId)
+                                        true
+                                    }
+                                    keyEvent.isCtrlPressed && keyEvent.key == Key.L -> {
+                                        viewModel.runTerminalCommand("clear", windowId = windowId)
+                                        true
+                                    }
+                                    keyEvent.key == Key.DirectionUp -> {
+                                        historyUp()
+                                        true
+                                    }
+                                    keyEvent.key == Key.DirectionDown -> {
+                                        historyDown()
+                                        true
+                                    }
+                                    keyEvent.key == Key.Tab -> {
+                                        scope.launch {
+                                            val completed = viewModel.autocompleteTerminal(inputField.text, windowId = windowId)
+                                            setInputAtEnd(completed)
+                                        }
+                                        true
+                                    }
+                                    keyEvent.key == Key.Enter -> {
+                                        submitCurrent()
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
                             .testTag("terminal_input")
                     )
                 }

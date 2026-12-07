@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,8 +32,6 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TabletMac
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,12 +58,16 @@ import com.example.model.DesktopEnvironment
 import com.example.model.DisplayMode
 import com.example.model.ExecutionBackend
 import com.example.model.MintAccent
-import com.example.model.PanelPosition
 import com.example.model.WallpaperPreset
+import com.example.ui.components.ShellBadge
+import com.example.ui.components.ShellSectionCard
+import com.example.ui.theme.LocalShellWindowMetrics
 import com.example.ui.theme.MintMonoFontFamily
+import com.example.ui.theme.ShellRadius
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsApp(
     uiState: DesktopUiState,
@@ -72,21 +76,21 @@ fun SettingsApp(
     val profile = uiState.activeProfile
     val currentBackend = ExecutionBackend.entries.firstOrNull { it.id == uiState.stackConfig.executionBackendId } ?: ExecutionBackend.PROOT
     val currentDesktop = DesktopEnvironment.entries.firstOrNull { it.id == uiState.stackConfig.desktopEnvironmentId } ?: DesktopEnvironment.CINNAMON
-    val currentPanelPos = PanelPosition.entries.firstOrNull { it.id == profile.panelPosition } ?: PanelPosition.BOTTOM
+    val metrics = LocalShellWindowMetrics.current
 
     LazyColumn(
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(if (metrics.isCompact) 10.dp else 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            SettingsSectionCard(title = "Apparence, Thème & Fonds d'écran") {
+            ShellSectionCard(title = "Apparence, Thème & Fonds d'écran") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("Thème sombre ShellDesk", style = MaterialTheme.typography.titleSmall)
                         Text("Interface sombre par défaut à contraste élevé", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -100,7 +104,10 @@ fun SettingsApp(
                 Spacer(modifier = Modifier.height(10.dp))
                 Text("Couleur d'accentuation", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     MintAccent.entries.forEach { accent ->
                         val selected = profile.accentId == accent.id
                         Box(
@@ -122,12 +129,15 @@ fun SettingsApp(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text("Fond d'écran du bureau", style = MaterialTheme.typography.labelMedium)
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     WallpaperPreset.entries.forEach { wp ->
                         val selected = profile.wallpaperId == wp.id
                         Surface(
                             onClick = { viewModel.updateThemePreferences(wallpaper = wp) },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(ShellRadius.sm),
                             color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant,
                             border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
                         ) {
@@ -140,13 +150,13 @@ fun SettingsApp(
 
         // Personalization of Bottom Bar & Desktop
         item {
-            SettingsSectionCard(title = "Barre inférieure & Bureau") {
+            ShellSectionCard(title = "Barre inférieure & Bureau") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("Barre inférieure ultra-compacte", style = MaterialTheme.typography.titleSmall)
                         Text("Réduit encore la hauteur de la barre basse", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -158,7 +168,7 @@ fun SettingsApp(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("Afficher les éléments du dossier ~/Bureau", style = MaterialTheme.typography.titleSmall)
                         Text("Le bureau reste vierge tant que vous n'y placez pas de fichiers", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -176,7 +186,7 @@ fun SettingsApp(
 
         // Workspace & Remote Stack Configuration
         item {
-            SettingsSectionCard(title = "Environnement de travail & Connectivité") {
+            ShellSectionCard(title = "Environnement de travail & Connectivité") {
                 Text("Disposition du bureau", style = MaterialTheme.typography.labelMedium)
                 DesktopEnvironment.entries.forEach { env ->
                     Row(
@@ -209,9 +219,9 @@ fun SettingsApp(
         }
 
         item {
-            SettingsSectionCard(title = "Terminal & Système") {
+            ShellSectionCard(title = "Terminal & Système") {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("Barre de touches virtuelles Terminal", style = MaterialTheme.typography.titleSmall)
                         Text("Affiche TAB, flèches et symboles POSIX au-dessus du clavier", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -228,20 +238,22 @@ fun SettingsApp(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UsersManagerApp(
     uiState: DesktopUiState,
     viewModel: DesktopViewModel
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    val metrics = LocalShellWindowMetrics.current
 
-    Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-        Row(
+    Column(modifier = Modifier.fillMaxSize().padding(if (metrics.isCompact) 10.dp else 14.dp)) {
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.padding(end = 8.dp)) {
                 Text("Gestion des utilisateurs", style = MaterialTheme.typography.titleMedium)
                 Text("Comptes locaux, mots de passe et permissions sudo", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -257,39 +269,42 @@ fun UsersManagerApp(
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(uiState.profiles, key = { it.id }) { profile ->
                 val isCurrent = profile.id == uiState.activeProfile.id
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(profile.fullName, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "@${profile.username} • ${profile.role} • ${if (profile.password.isEmpty()) "Sans mot de passe" else "Protégé"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (isCurrent) {
-                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)) {
-                                Text("Actif", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                ShellSectionCard(accentBorder = isCurrent) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             }
-                        } else {
-                            OutlinedButton(onClick = { viewModel.switchUser(profile.id) }) {
-                                Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Ouvrir")
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(profile.fullName, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "@${profile.username} • ${profile.role} • ${if (profile.password.isEmpty()) "Sans mot de passe" else "Protégé"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            if (uiState.profiles.size > 1) {
-                                IconButton(onClick = { viewModel.deleteUser(profile.id) }) {
-                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Supprimer", tint = MaterialTheme.colorScheme.error)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (isCurrent) {
+                                ShellBadge(text = "Actif", color = MaterialTheme.colorScheme.primary)
+                            } else {
+                                OutlinedButton(onClick = { viewModel.switchUser(profile.id) }) {
+                                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Ouvrir")
+                                }
+                                if (uiState.profiles.size > 1) {
+                                    IconButton(onClick = { viewModel.deleteUser(profile.id) }) {
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Supprimer", tint = MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
                         }
@@ -352,14 +367,15 @@ fun DisplayManagerApp(
     viewModel: DesktopViewModel
 ) {
     val preferred = DisplayMode.entries.firstOrNull { it.name == uiState.stackConfig.preferredDisplayMode } ?: DisplayMode.AUTO
+    val metrics = LocalShellWindowMetrics.current
 
     LazyColumn(
-        contentPadding = PaddingValues(14.dp),
+        contentPadding = PaddingValues(if (metrics.isCompact) 10.dp else 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            SettingsSectionCard(title = "Ergonomie & Résolution du bureau") {
+            ShellSectionCard(title = "Ergonomie & Résolution du bureau") {
                 Text(
                     text = "Profil actif : ${uiState.resolvedDisplayMode.labelFr} (${uiState.availableWidthDp.toInt()} × ${uiState.availableHeightDp.toInt()} dp)",
                     style = MaterialTheme.typography.bodyMedium,
@@ -387,7 +403,7 @@ fun DisplayManagerApp(
         }
 
         item {
-            SettingsSectionCard(title = "Mise à l'échelle de l'interface") {
+            ShellSectionCard(title = "Mise à l'échelle de l'interface") {
                 Text("Facteur d'échelle : ${(uiState.activeProfile.uiScale * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
                 Slider(
                     value = uiState.activeProfile.uiScale,
@@ -398,14 +414,14 @@ fun DisplayManagerApp(
         }
 
         item {
-            SettingsSectionCard(title = "Sorties vidéo détectées (Android DisplayManager)") {
+            ShellSectionCard(title = "Sorties vidéo détectées (Android DisplayManager)") {
                 uiState.connectedDisplays.forEach { disp ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(disp.name, style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = "${disp.widthPx} × ${disp.heightPx} px • ${disp.refreshRate.toInt()} Hz",
@@ -413,35 +429,13 @@ fun DisplayManagerApp(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)) {
-                            Text(
-                                text = if (disp.isPrimary) "Principal" else "Externe",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
+                        ShellBadge(
+                            text = if (disp.isPrimary) "Principal" else "Externe",
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SettingsSectionCard(
-    title: String,
-    content: @Composable () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Spacer(modifier = Modifier.height(10.dp))
-            content()
         }
     }
 }

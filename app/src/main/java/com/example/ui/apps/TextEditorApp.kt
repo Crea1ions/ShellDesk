@@ -1,10 +1,10 @@
 package com.example.ui.apps
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,8 +18,6 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SaveAs
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -32,81 +30,106 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.DesktopWindow
+import com.example.ui.components.ShellToolbarAction
+import com.example.ui.components.ShellWindowToolbar
 import com.example.ui.theme.MintMonoFontFamily
+import com.example.ui.theme.ShellTheme
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
 
 @Composable
 fun TextEditorApp(
     uiState: DesktopUiState,
-    viewModel: DesktopViewModel
+    viewModel: DesktopViewModel,
+    window: DesktopWindow? = null
 ) {
+    val windowId = window?.id
+    val edState = if (windowId != null) uiState.editorStateFor(windowId) else uiState.editorStateFor("default")
+    val tokens = ShellTheme.tokens
     var showSaveAsDialog by remember { mutableStateOf(false) }
-    val lineCount = remember(uiState.editorContent) {
-        uiState.editorContent.lines().size.coerceAtLeast(1)
+    val lineCount = remember(edState.content) {
+        edState.content.lines().size.coerceAtLeast(1)
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Editor toolbar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = uiState.editorFilePath.substringAfterLast('/') + if (uiState.editorDirty) " •" else "",
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tokens.codeSurface)
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type == KeyEventType.KeyDown && keyEvent.isCtrlPressed && keyEvent.key == Key.S) {
+                    viewModel.saveEditorFile(windowId = windowId)
+                    true
+                } else false
+            }
+    ) {
+        ShellWindowToolbar(
+            centerContent = {
+                Column(modifier = Modifier.padding(horizontal = 4.dp)) {
+                    Text(
+                        text = edState.filePath.substringAfterLast('/') + if (edState.dirty) " •" else "",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = edState.filePath,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            actions = listOf(
+                ShellToolbarAction(
+                    icon = Icons.Rounded.Save,
+                    label = "Enregistrer",
+                    onClick = { viewModel.saveEditorFile(windowId = windowId) },
+                    highlighted = edState.dirty,
+                    tint = if (edState.dirty) MaterialTheme.colorScheme.primary else null,
+                    testTag = "editor_save_button",
+                    showInCompact = true
+                ),
+                ShellToolbarAction(
+                    icon = Icons.AutoMirrored.Rounded.NoteAdd,
+                    label = "Nouveau document",
+                    onClick = { viewModel.newEditorDocument(windowId = windowId) },
+                    showInCompact = false
+                ),
+                ShellToolbarAction(
+                    icon = Icons.Rounded.SaveAs,
+                    label = "Enregistrer sous…",
+                    onClick = { showSaveAsDialog = true },
+                    showInCompact = false
                 )
-                Text(
-                    text = uiState.editorFilePath,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MintMonoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = { viewModel.newEditorDocument() }) {
-                Icon(Icons.AutoMirrored.Rounded.NoteAdd, contentDescription = "Nouveau document")
-            }
-            IconButton(
-                onClick = { viewModel.saveEditorFile() },
-                modifier = Modifier.testTag("editor_save_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Save,
-                    contentDescription = "Enregistrer",
-                    tint = if (uiState.editorDirty) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                )
-            }
-            IconButton(onClick = { showSaveAsDialog = true }) {
-                Icon(Icons.Rounded.SaveAs, contentDescription = "Enregistrer sous")
-            }
-        }
+            )
+        )
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-
-        // Code / Text Canvas with Line Numbers
+        // Text Canvas with aligned Line Numbers + horizontal scroll for long lines
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 10.dp)
         ) {
             Column(
                 modifier = Modifier
-                    .width(44.dp)
-                    .padding(end = 8.dp),
+                    .width(42.dp)
+                    .background(tokens.codeGutterSurface)
+                    .padding(vertical = 10.dp, horizontal = 8.dp),
                 horizontalAlignment = Alignment.End
             ) {
                 for (lineNum in 1..lineCount) {
@@ -116,46 +139,47 @@ fun TextEditorApp(
                             fontFamily = MintMonoFontFamily,
                             fontSize = 13.sp,
                             lineHeight = 20.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            color = tokens.codeMutedText
                         )
                     )
                 }
             }
 
             BasicTextField(
-                value = uiState.editorContent,
-                onValueChange = { viewModel.updateEditorContent(it) },
+                value = edState.content,
+                onValueChange = { viewModel.updateEditorContent(it, windowId = windowId) },
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 textStyle = TextStyle(
                     fontFamily = MintMonoFontFamily,
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = tokens.codeText
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .padding(end = 12.dp)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
                     .testTag("editor_text_field")
             )
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
 
         // Status bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .background(tokens.toolbarSurface)
+                .padding(horizontal = 12.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Lignes : $lineCount • Caractères : ${uiState.editorContent.length}",
+                text = "Lignes : $lineCount • ${edState.content.length} car.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = "UTF-8 • Éditeur de texte",
+                text = "UTF-8",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -163,7 +187,7 @@ fun TextEditorApp(
     }
 
     if (showSaveAsDialog) {
-        var customPath by remember { mutableStateOf(uiState.editorFilePath) }
+        var customPath by remember(edState.filePath) { mutableStateOf(edState.filePath) }
         AlertDialog(
             onDismissRequest = { showSaveAsDialog = false },
             title = { Text("Enregistrer sous") },
@@ -178,7 +202,7 @@ fun TextEditorApp(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.saveEditorFile(customPath)
+                    viewModel.saveEditorFile(customPath, windowId = windowId)
                     showSaveAsDialog = false
                 }) { Text("Enregistrer") }
             },

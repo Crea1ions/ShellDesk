@@ -30,7 +30,9 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -45,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,21 +55,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.DesktopWindow
 import com.example.model.MintAppId
 import com.example.model.WindowStateMode
+import com.example.model.supportsMultipleWindows
 import com.example.ui.components.badgeColor
 import com.example.ui.components.desktopContextClickable
 import com.example.ui.components.icon
+import com.example.ui.theme.ShellTheme
 import com.example.ui.viewmodel.DesktopUiState
 
 /**
  * Fixed vertical sidebar:
  * 1. Top: Workspace switcher (1, 2, 3, 4)
- * 2. Upper-middle (responsive): Open tabs/windows accumulating cleanly (no '+' button)
+ * 2. Upper-middle (responsive): Open tabs/windows accumulating cleanly
  * 3. Lower section: User-pinned Launcher shortcuts ONLY (managed via right-click / long-press on sidebar)
  */
 @Composable
@@ -77,8 +84,12 @@ fun UnifiedWorkspaceSidebar(
     onCloseWindow: (String) -> Unit,
     onMoveWindowToWorkspace: (String, Int) -> Unit,
     onOpenApp: (MintAppId) -> Unit,
+    onOpenNewWindow: (MintAppId) -> Unit = onOpenApp,
     onTogglePinApp: (MintAppId) -> Unit
 ) {
+    val tokens = ShellTheme.tokens
+    val isCompactScreen = uiState.availableWidthDp < 600f
+    val sidebarWidth = if (isCompactScreen) 50.dp else 58.dp
     val wsWindows = remember(uiState.windows, uiState.currentWorkspace) {
         uiState.windows.filter { it.workspace == uiState.currentWorkspace }
     }
@@ -92,10 +103,10 @@ fun UnifiedWorkspaceSidebar(
     var showShortcutPicker by remember { mutableStateOf(false) }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
+        color = tokens.sidebarSurface,
         tonalElevation = 4.dp,
         modifier = Modifier
-            .width(58.dp)
+            .width(sidebarWidth)
             .fillMaxHeight()
             .testTag("desktop_navigation_sidebar")
     ) {
@@ -108,7 +119,7 @@ fun UnifiedWorkspaceSidebar(
                         onClick = {},
                         onContextMenu = { showSidebarContextMenu = true }
                     )
-                    .padding(vertical = 8.dp, horizontal = 5.dp),
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // 1. TOP: Virtual Workspaces Switcher (1, 2, 3, 4)
@@ -119,11 +130,12 @@ fun UnifiedWorkspaceSidebar(
                 )
 
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant,
+                    thickness = 0.75.dp,
+                    color = tokens.hairlineBorder,
                     modifier = Modifier.padding(vertical = 8.dp)
                 )
 
-                // 2. UPPER-MIDDLE (Responsive): Open Tabs / Windows (NO '+' button)
+                // 2. UPPER-MIDDLE (Responsive): Open Tabs / Windows
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -133,23 +145,27 @@ fun UnifiedWorkspaceSidebar(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     wsWindows.forEach { win ->
-                        SidebarOpenTabItem(
-                            window = win,
-                            isFocused = win.id == uiState.activeWindowId && win.stateMode != WindowStateMode.MINIMIZED,
-                            isMinimized = win.stateMode == WindowStateMode.MINIMIZED,
-                            isPinned = pinnedSet.contains(win.appId.name),
-                            onSelect = { onSelectWindow(win) },
-                            onClose = { onCloseWindow(win.id) },
-                            onTogglePin = { onTogglePinApp(win.appId) },
-                            onMoveToWorkspace = { ws -> onMoveWindowToWorkspace(win.id, ws) }
-                        )
+                        key(win.id) {
+                            SidebarOpenTabItem(
+                                window = win,
+                                isFocused = win.id == uiState.activeWindowId && win.stateMode != WindowStateMode.MINIMIZED,
+                                isMinimized = win.stateMode == WindowStateMode.MINIMIZED,
+                                isPinned = pinnedSet.contains(win.appId.name),
+                                onSelect = { onSelectWindow(win) },
+                                onClose = { onCloseWindow(win.id) },
+                                onOpenNewWindow = { onOpenNewWindow(win.appId) },
+                                onTogglePin = { onTogglePinApp(win.appId) },
+                                onMoveToWorkspace = { ws -> onMoveWindowToWorkspace(win.id, ws) }
+                            )
+                        }
                     }
                 }
 
-                // 3. LOWER SECTION: User Launcher Shortcuts ONLY (right-click / long-press managed)
+                // 3. LOWER SECTION: User Launcher Shortcuts ONLY
                 if (pinnedApps.isNotEmpty()) {
                     HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant,
+                        thickness = 0.75.dp,
+                        color = tokens.hairlineBorder,
                         modifier = Modifier.padding(vertical = 6.dp)
                     )
                     Column(
@@ -168,6 +184,7 @@ fun UnifiedWorkspaceSidebar(
                                 appId = appId,
                                 isActive = isActive,
                                 onOpen = { onOpenApp(appId) },
+                                onOpenNewWindow = { onOpenNewWindow(appId) },
                                 onUnpin = { onTogglePinApp(appId) },
                                 onAddShortcut = { showShortcutPicker = true }
                             )
@@ -187,7 +204,7 @@ fun UnifiedWorkspaceSidebar(
                     )
                 }
             }
-            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            VerticalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
         }
     }
 
@@ -269,6 +286,7 @@ private fun SidebarOpenTabItem(
     isPinned: Boolean,
     onSelect: () -> Unit,
     onClose: () -> Unit,
+    onOpenNewWindow: () -> Unit,
     onTogglePin: () -> Unit,
     onMoveToWorkspace: (Int) -> Unit
 ) {
@@ -294,8 +312,9 @@ private fun SidebarOpenTabItem(
             border = if (isFocused) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)) else null,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(42.dp)
+                .height(40.dp)
                 .clip(RoundedCornerShape(10.dp))
+                .pointerHoverIcon(PointerIcon.Hand)
                 .desktopContextClickable(
                     onClick = onSelect,
                     onContextMenu = { tabContextOpen = true }
@@ -327,7 +346,7 @@ private fun SidebarOpenTabItem(
                     imageVector = window.appId.icon(),
                     contentDescription = window.title,
                     tint = tintColor,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -337,6 +356,13 @@ private fun SidebarOpenTabItem(
                 text = { Text(if (isFocused) "Réduire" else "Afficher") },
                 onClick = { tabContextOpen = false; onSelect() }
             )
+            if (window.appId.supportsMultipleWindows()) {
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    text = { Text("Nouvelle fenêtre") },
+                    onClick = { tabContextOpen = false; onOpenNewWindow() }
+                )
+            }
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 text = { Text(if (isPinned) "Retirer du lanceur" else "Épingler au lanceur") },
@@ -362,6 +388,7 @@ private fun SidebarShortcutItem(
     appId: MintAppId,
     isActive: Boolean,
     onOpen: () -> Unit,
+    onOpenNewWindow: () -> Unit,
     onUnpin: () -> Unit,
     onAddShortcut: () -> Unit
 ) {
@@ -373,8 +400,9 @@ private fun SidebarShortcutItem(
             color = if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else Color.Transparent,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(38.dp)
                 .clip(RoundedCornerShape(10.dp))
+                .pointerHoverIcon(PointerIcon.Hand)
                 .desktopContextClickable(
                     onClick = onOpen,
                     onContextMenu = { shortcutMenuOpen = true }
@@ -386,13 +414,20 @@ private fun SidebarShortcutItem(
                     imageVector = appId.icon(),
                     contentDescription = appId.titleFr,
                     tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
 
         DropdownMenu(expanded = shortcutMenuOpen, onDismissRequest = { shortcutMenuOpen = false }) {
             DropdownMenuItem(text = { Text("Ouvrir ${appId.titleFr}") }, onClick = { shortcutMenuOpen = false; onOpen() })
+            if (appId.supportsMultipleWindows()) {
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    text = { Text("Nouvelle fenêtre") },
+                    onClick = { shortcutMenuOpen = false; onOpenNewWindow() }
+                )
+            }
             DropdownMenuItem(text = { Text("Retirer du lanceur") }, onClick = { shortcutMenuOpen = false; onUnpin() })
             DropdownMenuItem(text = { Text("Ajouter un autre raccourci…") }, onClick = { shortcutMenuOpen = false; onAddShortcut() })
         }
@@ -464,18 +499,20 @@ private fun LauncherShortcutPickerDialog(
 fun DiscreetBottomBar(
     uiState: DesktopUiState,
     onToggleMenu: () -> Unit,
+    onToggleSidebar: () -> Unit = {},
     onToggleKeyboard: () -> Unit,
     onToggleNotifications: () -> Unit,
     onOpenMonitor: () -> Unit,
     onLockSession: () -> Unit,
     onShowDesktop: () -> Unit
 ) {
+    val tokens = ShellTheme.tokens
     val barHeight = if (uiState.activeProfile.panelCompact) 36.dp else 40.dp
     val contentColor = MaterialTheme.colorScheme.onSurfaceVariant
     val unreadNotifs = uiState.notifications.count { it.unread }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f),
+        color = tokens.sidebarSurface,
         tonalElevation = 4.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -483,13 +520,14 @@ fun DiscreetBottomBar(
             .testTag("discreet_bottom_bar")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(thickness = 0.75.dp, color = tokens.hairlineBorder)
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 // Far-left: General Navigation Menu Button (icon-only)
                 Surface(
@@ -502,6 +540,7 @@ fun DiscreetBottomBar(
                     },
                     modifier = Modifier
                         .size(width = 34.dp, height = 28.dp)
+                        .pointerHoverIcon(PointerIcon.Hand)
                         .testTag("menu_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -513,6 +552,15 @@ fun DiscreetBottomBar(
                         )
                     }
                 }
+
+                // Discreet Sidebar Collapse/Expand button
+                DiscreetBarIconButton(
+                    icon = Icons.Rounded.ViewSidebar,
+                    contentDescription = if (uiState.isSidebarVisible) "Masquer la barre latérale" else "Afficher la barre latérale",
+                    highlighted = uiState.isSidebarVisible,
+                    testTag = "sidebar_toggle_button",
+                    onClick = onToggleSidebar
+                )
 
                 Spacer(modifier = Modifier.weight(1f))
 
@@ -530,6 +578,7 @@ fun DiscreetBottomBar(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(RoundedCornerShape(7.dp))
+                        .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(onClick = onToggleNotifications)
                         .testTag("notifications_button"),
                     contentAlignment = Alignment.Center
@@ -580,6 +629,7 @@ fun DiscreetBottomBar(
                         .padding(vertical = 6.dp)
                         .clip(RoundedCornerShape(3.dp))
                         .background(MaterialTheme.colorScheme.outline)
+                        .pointerHoverIcon(PointerIcon.Hand)
                         .clickable(onClick = onShowDesktop)
                         .testTag("show_desktop_button")
                 )
@@ -601,6 +651,7 @@ private fun DiscreetBarIconButton(
             .size(30.dp)
             .clip(RoundedCornerShape(7.dp))
             .background(if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+            .pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick)
             .testTag(testTag),
         contentAlignment = Alignment.Center

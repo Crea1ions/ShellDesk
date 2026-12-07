@@ -1,10 +1,11 @@
 package com.example.ui.apps
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,13 +21,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -36,8 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,8 +57,13 @@ import com.example.data.runtime.DebianRootfsRepository
 import com.example.data.runtime.RealAptEngine
 import com.example.domain.DevToolsRunner
 import com.example.model.MintAppId
+import com.example.ui.components.ShellSectionCard
+import com.example.ui.components.ShellSegmentedTabs
+import com.example.ui.components.ShellStatusBanner
+import com.example.ui.theme.LocalShellWindowMetrics
 import com.example.ui.theme.MintMonoFontFamily
 import com.example.ui.theme.MintStatusSuccess
+import com.example.ui.theme.ShellRadius
 import com.example.ui.theme.TerminalError
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
@@ -74,6 +78,7 @@ private data class CodexChatMessage(
     val isError: Boolean = false
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OllamaCodexApp(
     uiState: DesktopUiState,
@@ -126,35 +131,33 @@ fun OllamaCodexApp(
         codexConfig = DevToolsRunner.loadCodexConfig(homeDir)
     }
 
+    val metrics = LocalShellWindowMetrics.current
+
     Column(modifier = Modifier.fillMaxSize()) {
-        Surface(
-            color = MintStatusSuccess.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, MintStatusSuccess.copy(alpha = 0.35f)),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-            shape = RoundedCornerShape(8.dp)
-        ) {
-            Row(modifier = Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Memory, contentDescription = null, tint = MintStatusSuccess, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                val localName = uiState.localLlmStatus.loadedModelName
-                Text(
+        val localName = uiState.localLlmStatus.loadedModelName
+        if (!metrics.isTightHeight) {
+            Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                ShellStatusBanner(
+                    icon = Icons.Rounded.Memory,
+                    accentColor = MintStatusSuccess,
                     text = if (localName != null) {
                         "Moteur local actif : $localName (hors-ligne via llama.cpp)."
                     } else {
-                        "IA Hybride : téléchargez/importez un modèle .gguf (ex: LFM3 1.7B) en local, ou connectez un serveur Ollama / OpenAI."
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
+                        "IA Hybride : téléchargez/importez un modèle .gguf en local, ou connectez Ollama / OpenAI."
+                    }
                 )
             }
         }
 
-        TabRow(selectedTabIndex = activeTab) {
-            Tab(selected = activeTab == 0, onClick = { activeTab = 0 }, text = { Text("Local (GGUF)") })
-            Tab(selected = activeTab == 1, onClick = { activeTab = 1 }, text = { Text("Ollama API") })
-            Tab(selected = activeTab == 2, onClick = { activeTab = 2 }, text = { Text("Chat") })
-        }
+        ShellSegmentedTabs(
+            tabs = listOf(
+                "Local (GGUF)" to Icons.Rounded.Memory,
+                "Ollama API" to Icons.Rounded.Hub,
+                "Chat" to Icons.Rounded.AutoAwesome
+            ),
+            selectedIndex = activeTab,
+            onSelect = { activeTab = it }
+        )
 
         when (activeTab) {
             0 -> LocalLlmModelsTab(
@@ -167,103 +170,95 @@ fun OllamaCodexApp(
             )
 
             1 -> LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(12.dp),
+                modifier = Modifier.fillMaxSize().padding(if (metrics.isCompact) 10.dp else 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Serveur Ollama REST", style = MaterialTheme.typography.titleSmall)
-                            OutlinedTextField(
-                                value = ollamaUrl,
-                                onValueChange = { ollamaUrl = it },
-                                label = { Text("URL serveur Ollama") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("ollama_url_input")
-                            )
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf(
-                                    "Local (127.0.0.1)" to "http://127.0.0.1:11434",
-                                    "Hôte émulateur (10.0.2.2)" to "http://10.0.2.2:11434"
-                                ).forEach { (label, preset) ->
-                                    FilterChip(
-                                        selected = DevToolsRunner.normalizeBaseUrl(ollamaUrl) == preset,
-                                        onClick = { ollamaUrl = preset },
-                                        label = { Text(label) }
-                                    )
-                                }
+                    ShellSectionCard(title = "Serveur Ollama REST") {
+                        OutlinedTextField(
+                            value = ollamaUrl,
+                            onValueChange = { ollamaUrl = it },
+                            label = { Text("URL serveur Ollama") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("ollama_url_input")
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "Local (127.0.0.1)" to "http://127.0.0.1:11434",
+                                "Hôte émulateur (10.0.2.2)" to "http://10.0.2.2:11434"
+                            ).forEach { (label, preset) ->
+                                FilterChip(
+                                    selected = DevToolsRunner.normalizeBaseUrl(ollamaUrl) == preset,
+                                    onClick = { ollamaUrl = preset },
+                                    label = { Text(label) }
+                                )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { refreshOllama() }, enabled = !ollamaBusy) {
-                                    if (ollamaBusy) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    }
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Tester (/api/tags)")
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { refreshOllama() }, enabled = !ollamaBusy) {
+                                if (ollamaBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
-                                OutlinedButton(onClick = {
-                                    viewModel.openApp(MintAppId.TERMINAL)
-                                    viewModel.runTerminalCommand("llm status")
-                                }) {
-                                    Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("CLI")
-                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Tester (/api/tags)")
                             }
-                            Text(ollamaStatus, style = MaterialTheme.typography.bodySmall, color = MintStatusSuccess)
-                            ollamaError?.let { err ->
-                                Text(err, style = MaterialTheme.typography.bodySmall, color = TerminalError)
+                            OutlinedButton(onClick = {
+                                viewModel.openApp(MintAppId.TERMINAL)
+                                viewModel.runTerminalCommand("llm status")
+                            }) {
+                                Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("CLI")
                             }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(ollamaStatus, style = MaterialTheme.typography.bodySmall, color = MintStatusSuccess)
+                        ollamaError?.let { err ->
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(err, style = MaterialTheme.typography.bodySmall, color = TerminalError)
                         }
                     }
                 }
 
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Télécharger un modèle (ollama pull)", style = MaterialTheme.typography.titleSmall)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = pullModelName,
-                                    onValueChange = { pullModelName = it },
-                                    label = { Text("Nom du modèle (ex: qwen2.5-coder:3b)") },
-                                    singleLine = true,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            ollamaBusy = true
-                                            ollamaError = null
-                                            devTools.pullOllamaModel(ollamaUrl, pullModelName.trim()).fold(
-                                                onSuccess = { msg ->
-                                                    viewModel.showSnackbar(msg)
-                                                    refreshOllama()
-                                                },
-                                                onFailure = { err ->
-                                                    ollamaError = "Pull échoué : ${err.message}"
-                                                    ollamaBusy = false
-                                                }
-                                            )
-                                        }
-                                    },
-                                    enabled = !ollamaBusy && pullModelName.isNotBlank()
-                                ) {
-                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Pull")
-                                }
+                    ShellSectionCard(title = "Télécharger un modèle (ollama pull)") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = pullModelName,
+                                onValueChange = { pullModelName = it },
+                                label = { Text("Nom du modèle (ex: qwen2.5-coder:3b)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        ollamaBusy = true
+                                        ollamaError = null
+                                        devTools.pullOllamaModel(ollamaUrl, pullModelName.trim()).fold(
+                                            onSuccess = { msg ->
+                                                viewModel.showSnackbar(msg)
+                                                refreshOllama()
+                                            },
+                                            onFailure = { err ->
+                                                ollamaError = "Pull échoué : ${err.message}"
+                                                ollamaBusy = false
+                                            }
+                                        )
+                                    }
+                                },
+                                enabled = !ollamaBusy && pullModelName.isNotBlank()
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Pull")
                             }
                         }
                     }
@@ -272,17 +267,13 @@ fun OllamaCodexApp(
                 if (ollamaModels.isNotEmpty()) {
                     item { Text("Modèles disponibles (${ollamaModels.size})", style = MaterialTheme.typography.titleSmall) }
                     items(ollamaModels, key = { it.name }) { m ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        ShellSectionCard {
                             Row(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(m.name, style = MaterialTheme.typography.titleSmall.copy(fontFamily = MintMonoFontFamily))
                                     Text(
                                         "${RealAptEngine.formatBytes(m.sizeBytes)} • ${m.family}",
@@ -306,12 +297,9 @@ fun OllamaCodexApp(
                 }
             }
 
-            else -> Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            else -> Column(modifier = Modifier.fillMaxSize().padding(if (metrics.isCompact) 8.dp else 10.dp)) {
+                ShellSectionCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -342,7 +330,7 @@ fun OllamaCodexApp(
                         }
 
                         if (!useLocalEngine) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (metrics.isCompact) {
                                 OutlinedTextField(
                                     value = codexConfig.baseUrl,
                                     onValueChange = {
@@ -351,7 +339,7 @@ fun OllamaCodexApp(
                                     },
                                     label = { Text("Base URL") },
                                     singleLine = true,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                                 OutlinedTextField(
                                     value = codexConfig.model,
@@ -361,8 +349,31 @@ fun OllamaCodexApp(
                                     },
                                     label = { Text("Modèle") },
                                     singleLine = true,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.fillMaxWidth()
                                 )
+                            } else {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = codexConfig.baseUrl,
+                                        onValueChange = {
+                                            codexConfig = codexConfig.copy(baseUrl = it)
+                                            DevToolsRunner.saveCodexConfig(homeDir, codexConfig)
+                                        },
+                                        label = { Text("Base URL") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = codexConfig.model,
+                                        onValueChange = {
+                                            codexConfig = codexConfig.copy(model = it)
+                                            DevToolsRunner.saveCodexConfig(homeDir, codexConfig)
+                                        },
+                                        label = { Text("Modèle") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                             if (codexConfig.provider == "openai") {
                                 OutlinedTextField(
@@ -379,16 +390,15 @@ fun OllamaCodexApp(
                             }
                         } else {
                             val activeLocal = uiState.localLlmStatus.loadedModelName
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
                                     text = if (activeLocal != null) "Modèle en RAM : $activeLocal" else "Aucun GGUF chargé — sélectionnez LFM3 1.7B dans l'onglet Local.",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (activeLocal != null) MintStatusSuccess else TerminalError,
-                                    modifier = Modifier.weight(1f)
+                                    color = if (activeLocal != null) MintStatusSuccess else TerminalError
                                 )
                                 if (activeLocal == null) {
                                     OutlinedButton(onClick = { activeTab = 0 }) {
