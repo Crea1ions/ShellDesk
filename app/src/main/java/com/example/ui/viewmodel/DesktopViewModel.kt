@@ -587,7 +587,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                         state.copy(
                             stackConfig = config,
                             resolvedDisplayMode = resolved,
-                            isSidebarVisible = config.showSidebarByDefault
+                            isSidebarVisible = true
                         )
                     }
                 }

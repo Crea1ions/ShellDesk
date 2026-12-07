@@ -8,9 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -185,7 +183,7 @@ fun MintDesktopRoot(
             primaryAccent = MaterialTheme.colorScheme.primary
         )
 
-        // 2. Unified Workspace Shell: Responsive Sidebar + Stage + Discreet Bottom Bar
+        // 2. Unified Workspace Shell: Fixed Sidebar (with bottom Menu button) + Stage
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -198,27 +196,24 @@ fun MintDesktopRoot(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                AnimatedVisibility(
-                    visible = uiState.isSidebarVisible,
-                    enter = fadeIn() + slideInHorizontally(initialOffsetX = { -it }),
-                    exit = fadeOut() + slideOutHorizontally(targetOffsetX = { -it })
-                ) {
-                    UnifiedWorkspaceSidebar(
-                        uiState = uiState,
-                        onSwitchWorkspace = { viewModel.switchWorkspace(it) },
-                        onSelectWindow = { win -> viewModel.selectOrToggleWindow(win.id) },
-                        onCloseWindow = { viewModel.closeWindow(it) },
-                        onMoveWindowToWorkspace = { id, ws -> viewModel.moveWindowToWorkspace(id, ws) },
-                        onOpenApp = { viewModel.openApp(it) },
-                        onOpenNewWindow = { viewModel.openNewWindow(it) },
-                        onTogglePinApp = { viewModel.togglePinApp(it) }
-                    )
-                }
+                UnifiedWorkspaceSidebar(
+                    uiState = uiState,
+                    onSwitchWorkspace = { viewModel.switchWorkspace(it) },
+                    onSelectWindow = { win -> viewModel.selectOrToggleWindow(win.id) },
+                    onCloseWindow = { viewModel.closeWindow(it) },
+                    onMoveWindowToWorkspace = { id, ws -> viewModel.moveWindowToWorkspace(id, ws) },
+                    onOpenApp = { viewModel.openApp(it) },
+                    onOpenNewWindow = { viewModel.openNewWindow(it) },
+                    onTogglePinApp = { viewModel.togglePinApp(it) },
+                    onToggleMenu = { viewModel.toggleMenu() }
+                )
 
+                val stageInset = if (uiState.availableWidthDp < 600f) 5.dp else 7.dp
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .padding(stageInset)
                 ) {
                     val stageWidthDp = maxWidth.value
                     val stageHeightDp = maxHeight.value
@@ -287,7 +282,7 @@ fun MintDesktopRoot(
                         }
                     }
 
-                    // Minimalist stylish dropdown menu anchored above the bottom-left Menu button
+                    // Minimalist stylish dropdown menu anchored beside the bottom-left Menu button
                     androidx.compose.animation.AnimatedVisibility(
                         visible = uiState.isMenuOpen,
                         enter = fadeIn() + scaleIn(initialScale = 0.96f) + slideInVertically(
@@ -297,7 +292,7 @@ fun MintDesktopRoot(
                         exit = fadeOut() + scaleOut(targetScale = 0.96f),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(10.dp)
+                            .padding(start = 2.dp, bottom = 0.dp, end = 6.dp, top = 6.dp)
                     ) {
                         CinnamonMenuOverlay(
                             uiState = uiState,
@@ -349,17 +344,6 @@ fun MintDesktopRoot(
                     onHide = { viewModel.toggleVirtualKeyboard(false) }
                 )
             }
-
-            DiscreetBottomBar(
-                uiState = uiState,
-                onToggleMenu = { viewModel.toggleMenu() },
-                onToggleSidebar = { viewModel.toggleSidebarVisible() },
-                onToggleKeyboard = { viewModel.toggleVirtualKeyboard() },
-                onToggleNotifications = { viewModel.toggleNotificationCenter() },
-                onOpenMonitor = { viewModel.openApp(MintAppId.MONITOR) },
-                onLockSession = { viewModel.lockSession() },
-                onShowDesktop = { viewModel.showDesktop() }
-            )
         }
 
         // 3. First-Run Setup Wizard before entering the desktop on initial launch

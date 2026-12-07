@@ -473,22 +473,7 @@ private fun SetupWorkspaceStep(
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Text("Barre latérale fixe", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Affiche les bureaux (1 à 4) et vos onglets ouverts en haut, ainsi que vos raccourcis Lanceur ajoutés par clic droit ou appui long.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-                Text("Barre inférieure discrète", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Contient le bouton Menu tout à gauche, le clavier virtuel, les notifications et les outils rapides.",
+                    "Affiche les bureaux (1 à 4), vos onglets ouverts, vos raccourcis Lanceur et le bouton Menu tout en bas.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -546,8 +531,7 @@ private fun SetupReadySummaryStep(
                 SummaryLine("Session", fullName)
                 SummaryLine("Thème", if (darkTheme) "Sombre (${accent.labelFr})" else "Clair (${accent.labelFr})")
                 SummaryLine("Fond d'écran", wallpaper.labelFr)
-                SummaryLine("Barre latérale", "Fixe (bureaux 1–4, onglets & lanceur)")
-                SummaryLine("Barre inférieure", "Discrète (Menu à gauche & outils)")
+                SummaryLine("Barre latérale", "Fixe (bureaux 1–4, onglets, lanceur & Menu)")
                 SummaryLine("Bureau initial", "Vierge et minimaliste")
             }
         }

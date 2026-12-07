@@ -69,7 +69,7 @@ object ShellRadius {
     val md: Dp = 12.dp
     val lg: Dp = 16.dp
     val xl: Dp = 20.dp
-    val window: Dp = 14.dp
+    val window: Dp = 16.dp
     val pill: Dp = 999.dp
 }
 

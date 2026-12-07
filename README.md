@@ -14,37 +14,31 @@ Designed for both touchscreens and external peripherals, ShellDesk provides a de
 
 ## Overview
 
-ShellDesk brings a desktop-inspired workspace to Android, with an interface designed to reproduce some of the familiar concepts of a traditional Linux desktop environment.
+ShellDesk brings a desktop-inspired workspace to Android, with an interface designed to reproduce the clarity and precision of modern desktop environments.
 
-The application provides an internal window management system, a taskbar, an application menu and a collection of integrated tools.
+The application provides an internal window management system, a fixed frosted-glass workspace sidebar with an integrated application menu, and a collection of responsive integrated tools.
 
-It is designed to work across different Android form factors, from smartphones to tablets, with support for external input devices.
+It is designed to work across different Android form factors, from smartphones in portrait mode to tablets and external displays, with support for touch, mouse and physical keyboard input.
 
 ### Main Features
 
-#### Desktop Environment
-- Desktop-inspired user interface.
-- Taskbar and application launcher.
-- Internal application windows.
-- Window management: move, resize, minimize and maximize.
-- Multiple virtual desktops.
-- Touchscreen and mouse interaction.
-- Physical keyboard support.
-- Adaptive interface for different screen sizes.
+#### Desktop Environment & Window Manager
+- Unified desktop UI built around a shared design system (light and dark themes, custom accent colors, refined surfaces and hairline borders).
+- Fixed vertical frosted-glass sidebar combining virtual workspace switching (`1–4`), active window tab switching, user-pinned launcher shortcuts, and the application menu button at the bottom.
+- Floating and maximized application windows aligned cleanly with the sidebar, featuring left-aligned window controls (close, minimize, maximize/restore), double-tap/double-click titlebar maximization, and 8-direction edge/corner resizing.
+- Automatic maximization on compact smartphone screens (`< 600dp`) with optional restoration to floating mode, and multi-window support with isolated state for **Files**, **Terminal**, and **Text Editor**.
+- Responsive window layouts (`COMPACT`, `MEDIUM`, `EXPANDED`) that reorganize toolbars, side panels, and grids as windows are resized.
+- Physical keyboard shortcuts: `Alt+Tab` (cycle windows), `Ctrl+W` (close active window), `Ctrl+M` (minimize), `Ctrl+1..4` (switch virtual desktop), `Ctrl+F` (contextual file search), `Ctrl+S` (save), and `Esc` (dismiss overlays/search).
 
 #### Terminal
-- Integrated command-line interface.
-- Android system shell integration.
-- Command history and interactive sessions.
-- Basic shell operations and command-line utilities.
-- Development and networking tools.
+- Integrated command-line interface with multi-window isolated shell sessions.
+- Android system shell integration (`/system/bin/sh`) with command history, tab completion, `Ctrl+C` interruption, and `Ctrl+L` clear.
+- Built-in development, archive, and networking utilities (`git`, `rg`, `diff`, `sqlite3`, `xxd`, `strings`, `curl`, `jq`, `dig`, `nc`, `ss`, `http`, `ollama`, `llm`).
 
 #### File Manager
-- Integrated file browser.
-- File and directory management.
-- Copy, cut and paste operations.
-- Archive extraction.
-- Application-managed filesystem structure.
+- Integrated file browser with multi-window support and list/grid views.
+- Clean, uncluttered workspace with contextual per-window search triggered automatically on keyboard input (or `Ctrl+F`, plus a toolbar search button for touch devices).
+- File and directory management, copy/cut/paste, `.zip` compression/extraction, and `.deb` inspection/installation via right-click or touch long-press menus.
 
 #### Development Tools
 - Lightweight code editor.
@@ -236,7 +230,8 @@ The application source code contains the desktop interface, integrated applicati
 
 ShellDesk is under active development. The following areas represent ongoing and planned improvements.
 
-- [ ] Improve desktop environment and window management.
+- [x] Redesign desktop UI/UX with a shared design system, fixed frosted-glass sidebar, aligned windows, and responsive app layouts.
+- [x] Improve window management (8-direction resizing, multi-instance core apps, single-click z-index stacking, keyboard shortcuts).
 - [ ] Expand terminal capabilities and command-line utilities.
 - [ ] Improve file management and filesystem integration.
 - [ ] Expand code editor functionality.

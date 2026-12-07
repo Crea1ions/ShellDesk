@@ -148,21 +148,9 @@ fun SettingsApp(
             }
         }
 
-        // Personalization of Bottom Bar & Desktop
+        // Personalization of Desktop
         item {
-            ShellSectionCard(title = "Barre inférieure & Bureau") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Barre inférieure ultra-compacte", style = MaterialTheme.typography.titleSmall)
-                        Text("Réduit encore la hauteur de la barre basse", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = profile.panelCompact, onCheckedChange = { viewModel.updateThemePreferences(panelCompact = it) })
-                }
-                Spacer(modifier = Modifier.height(6.dp))
+            ShellSectionCard(title = "Bureau") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

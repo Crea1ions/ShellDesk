@@ -84,10 +84,10 @@ fun MintMobileTheme(
     val shellTokens = if (darkTheme) {
         ShellThemeTokens(
             isDark = true,
-            windowSurface = MintDarkSurface.copy(alpha = 0.96f),
-            windowTitleBarActive = MintDarkSurfaceElevated,
-            windowTitleBarInactive = MintDarkSurfaceLow,
-            windowBodyBackground = MintDarkBackground.copy(alpha = 0.94f),
+            windowSurface = MintDarkSurface.copy(alpha = 0.91f),
+            windowTitleBarActive = MintDarkSurfaceElevated.copy(alpha = 0.94f),
+            windowTitleBarInactive = MintDarkSurfaceLow.copy(alpha = 0.92f),
+            windowBodyBackground = MintDarkBackground.copy(alpha = 0.95f),
             toolbarSurface = MintDarkSurfaceLow,
             sidebarSurface = MintDarkSurfaceLow.copy(alpha = 0.94f),
             cardSurface = MintDarkSurface,
@@ -108,9 +108,9 @@ fun MintMobileTheme(
     } else {
         ShellThemeTokens(
             isDark = false,
-            windowSurface = MintLightSurface.copy(alpha = 0.97f),
-            windowTitleBarActive = MintLightSurfaceLow,
-            windowTitleBarInactive = MintLightSurfaceVariant.copy(alpha = 0.72f),
+            windowSurface = MintLightSurface.copy(alpha = 0.93f),
+            windowTitleBarActive = MintLightSurfaceLow.copy(alpha = 0.96f),
+            windowTitleBarInactive = MintLightSurfaceVariant.copy(alpha = 0.85f),
             windowBodyBackground = MintLightBackground.copy(alpha = 0.96f),
             toolbarSurface = MintLightSurfaceLow,
             sidebarSurface = MintLightSurfaceLow.copy(alpha = 0.94f),

@@ -98,13 +98,13 @@ fun FloatingDesktopWindowCard(
     val isMaximized = window.stateMode == WindowStateMode.MAXIMIZED
 
     val cornerRadius by animateDpAsState(
-        targetValue = if (isMaximized) 0.dp else ShellRadius.window,
+        targetValue = ShellRadius.window,
         animationSpec = tween(durationMillis = ShellMotion.fastMs),
         label = "window_corner"
     )
     val shadowElevation by animateDpAsState(
         targetValue = when {
-            isMaximized -> ShellElevation.none
+            isMaximized -> ShellElevation.card
             isActive -> ShellElevation.windowActive
             else -> ShellElevation.windowInactive
         },
@@ -113,7 +113,7 @@ fun FloatingDesktopWindowCard(
     )
     val borderColor by animateColorAsState(
         targetValue = if (isActive) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
         } else {
             tokens.hairlineBorder
         },
@@ -175,7 +175,7 @@ fun FloatingDesktopWindowCard(
         color = tokens.windowSurface,
         tonalElevation = if (isActive) 6.dp else 1.dp,
         shadowElevation = shadowElevation,
-        border = if (isMaximized) null else BorderStroke(0.85.dp, borderColor)
+        border = BorderStroke(0.85.dp, borderColor)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
