@@ -71,13 +71,24 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.CodeLanguage
 import com.example.domain.DevToolsRunner
 import com.example.domain.GitCliRunner
 import com.example.domain.RgMatch
+import com.example.domain.SyntaxHighlighter
+import com.example.domain.SyntaxKind
 import com.example.model.DesktopWindow
 import com.example.model.LinuxFileNode
 import com.example.model.MintAppId
@@ -92,18 +103,20 @@ import com.example.ui.theme.ShellRadius
 import com.example.ui.theme.ShellTheme
 import com.example.ui.theme.TerminalCyan
 import com.example.ui.theme.TerminalWarning
+import com.example.ui.viewmodel.CodeEditorWindowState
+import com.example.ui.viewmodel.CodeTab
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.reflect.KProperty
 
-private data class IdeOpenTab(
-    val virtualPath: String,
-    val title: String,
-    val content: String,
-    val dirty: Boolean = false
-)
+/** Property delegate over ViewModel-held state, always reading the freshest value (safe inside suspend closures). */
+private class ViewModelBacked<T>(private val read: () -> T, private val write: (T) -> Unit) {
+    operator fun getValue(thisRef: Any?, property: KProperty<*>): T = read()
+    operator fun setValue(thisRef: Any?, property: KProperty<*>, value: T) = write(value)
+}
 
 @Composable
 fun CodeStudioApp(
@@ -118,11 +131,21 @@ fun CodeStudioApp(
     val devTools = remember(viewModel.repository) { DevToolsRunner(viewModel.repository) }
     val gitRunner = remember(viewModel.repository) { GitCliRunner(viewModel.repository) }
 
-    var workspacePath by remember { mutableStateOf(defaultWorkspace) }
-    var explorerPath by remember { mutableStateOf(defaultWorkspace) }
+    val windowId = window.id
+    fun codeState() = viewModel.uiState.value.codeStateFor(windowId)
+    fun updateCode(transform: (CodeEditorWindowState) -> CodeEditorWindowState) = viewModel.updateCodeState(windowId, transform)
+
+    var workspacePath by ViewModelBacked(
+        read = { codeState().workspacePath ?: defaultWorkspace },
+        write = { value -> updateCode { it.copy(workspacePath = value) } }
+    )
+    var explorerPath by remember { mutableStateOf(workspacePath) }
     var explorerNodes by remember { mutableStateOf<List<LinuxFileNode>>(emptyList()) }
-    val openTabs = remember { mutableStateListOf<IdeOpenTab>() }
-    var activeTabPath by remember { mutableStateOf<String?>(null) }
+    val openTabs = uiState.codeStateFor(windowId).tabs
+    var activeTabPath by ViewModelBacked(
+        read = { codeState().activePath },
+        write = { value -> updateCode { it.copy(activePath = value) } }
+    )
 
     val metrics = LocalShellWindowMetrics.current
     val tokens = ShellTheme.tokens
@@ -147,22 +170,20 @@ fun CodeStudioApp(
     }
 
     suspend fun openCodeFile(vPath: String) {
-        val existing = openTabs.indexOfFirst { it.virtualPath == vPath }
-        if (existing >= 0) {
+        if (codeState().tabs.any { it.virtualPath == vPath }) {
             activeTabPath = vPath
             activeSectionTab = 0
             return
         }
         val res = rootfs.readTextFile(vPath)
         if (res.isSuccess) {
-            val tab = IdeOpenTab(
+            val tab = CodeTab(
                 virtualPath = vPath,
                 title = vPath.substringAfterLast('/'),
                 content = res.getOrThrow(),
                 dirty = false
             )
-            openTabs += tab
-            activeTabPath = vPath
+            updateCode { it.copy(tabs = it.tabs + tab, activePath = vPath) }
             activeSectionTab = 0
         } else {
             viewModel.showSnackbar(res.exceptionOrNull()?.message ?: "Impossible d'ouvrir $vPath")
@@ -185,8 +206,14 @@ fun CodeStudioApp(
         }
     }
 
-    LaunchedEffect(window.targetPath, uiState.activeProfile.username) {
-        val requested = window.targetPath
+    LaunchedEffect(window.targetPath, window.openRequestId, uiState.activeProfile.username) {
+        // After UI recreation the request was already applied: keep the restored tabs and active file untouched.
+        val requested = window.targetPath.takeIf { window.openRequestId != codeState().handledOpenRequest }
+        updateCode { it.copy(handledOpenRequest = window.openRequestId) }
+        if (requested.isNullOrBlank() && !rootfs.isDirectory(workspacePath)) {
+            workspacePath = homeVirtual
+            explorerPath = homeVirtual
+        }
         if (!requested.isNullOrBlank()) {
             if (rootfs.isDirectory(requested)) {
                 workspacePath = requested
@@ -199,22 +226,24 @@ fun CodeStudioApp(
             }
         }
         reloadExplorer(explorerPath)
-        if (openTabs.isEmpty()) {
-            val firstFile = explorerNodes.firstOrNull { !it.isDirectory && !it.name.startsWith(".") }
-            if (firstFile != null) openCodeFile(firstFile.virtualPath)
-        }
         refreshGitStatus()
     }
 
     val activeTab = openTabs.firstOrNull { it.virtualPath == activeTabPath }
+
+    // Clears the dirty flag only if the tab still holds what was written (typing may continue during the save).
+    fun markSaved(path: String, savedContent: String) {
+        updateCode { s ->
+            s.copy(tabs = s.tabs.map { if (it.virtualPath == path && it.content == savedContent) it.copy(dirty = false) else it })
+        }
+    }
 
     fun saveActiveTab() {
         val tab = activeTab ?: return
         scope.launch {
             val res = rootfs.writeTextFile(tab.virtualPath, tab.content)
             if (res.isSuccess) {
-                val idx = openTabs.indexOfFirst { it.virtualPath == tab.virtualPath }
-                if (idx >= 0) openTabs[idx] = tab.copy(dirty = false)
+                markSaved(tab.virtualPath, tab.content)
                 viewModel.showSnackbar("Enregistré : ${tab.title}")
             }
         }
@@ -242,8 +271,7 @@ fun CodeStudioApp(
                         scope.launch {
                             if (activeTab.dirty) {
                                 rootfs.writeTextFile(activeTab.virtualPath, activeTab.content)
-                                val idx = openTabs.indexOfFirst { it.virtualPath == activeTab.virtualPath }
-                                if (idx >= 0) openTabs[idx] = activeTab.copy(dirty = false)
+                                markSaved(activeTab.virtualPath, activeTab.content)
                             }
                             viewModel.openTerminalAt(workspacePath)
                             if (activeTab.title.endsWith(".sh")) {
@@ -434,13 +462,21 @@ fun CodeStudioApp(
                                 activeTab = activeTab,
                                 onSelectTab = { activeTabPath = it },
                                 onCloseTab = { path ->
-                                    openTabs.removeAll { it.virtualPath == path }
-                                    if (activeTabPath == path) activeTabPath = openTabs.lastOrNull()?.virtualPath
+                                    updateCode { s ->
+                                        val remaining = s.tabs.filterNot { it.virtualPath == path }
+                                        s.copy(
+                                            tabs = remaining,
+                                            activePath = if (s.activePath == path) remaining.lastOrNull()?.virtualPath else s.activePath
+                                        )
+                                    }
                                 },
                                 onEditContent = { updated ->
-                                    val idx = openTabs.indexOfFirst { it.virtualPath == activeTabPath }
-                                    if (idx >= 0) openTabs[idx] = openTabs[idx].copy(content = updated, dirty = true)
-                                }
+                                    updateCode { s ->
+                                        s.copy(tabs = s.tabs.map { if (it.virtualPath == s.activePath) it.copy(content = updated, dirty = true) else it })
+                                    }
+                                },
+                                onNewFile = { showNewFileDialog = true },
+                                onBrowseFiles = { showExplorerDrawer = true }
                             )
 
                             1 -> IdeRipgrepPane(
@@ -574,11 +610,13 @@ fun CodeStudioApp(
 
 @Composable
 private fun IdeEditorPane(
-    openTabs: List<IdeOpenTab>,
-    activeTab: IdeOpenTab?,
+    openTabs: List<CodeTab>,
+    activeTab: CodeTab?,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
-    onEditContent: (String) -> Unit
+    onEditContent: (String) -> Unit,
+    onNewFile: () -> Unit,
+    onBrowseFiles: () -> Unit
 ) {
     val tokens = ShellTheme.tokens
     Column(modifier = Modifier.fillMaxSize()) {
@@ -621,8 +659,23 @@ private fun IdeEditorPane(
         }
 
         if (activeTab == null) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Sélectionnez ou créez un fichier dans l'explorateur.", color = tokens.codeMutedText)
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp).testTag("ide_empty_state"),
+                verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(Icons.Rounded.Code, contentDescription = null, tint = tokens.codeMutedText, modifier = Modifier.size(40.dp))
+                Text("Aucun fichier ouvert", style = MaterialTheme.typography.titleMedium, color = tokens.codeText)
+                Text(
+                    "Ouvrez un fichier depuis l'explorateur ou le gestionnaire de fichiers, ou créez-en un nouveau.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.codeMutedText,
+                    textAlign = TextAlign.Center
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onBrowseFiles, modifier = Modifier.testTag("ide_empty_browse")) { Text("Parcourir les fichiers") }
+                    TextButton(onClick = onNewFile, modifier = Modifier.testTag("ide_empty_new_file")) { Text("Nouveau fichier") }
+                }
             }
         } else {
             val lines = remember(activeTab.content) { activeTab.content.lines() }
@@ -639,21 +692,26 @@ private fun IdeEditorPane(
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.End
                 ) {
-                    lines.indices.forEach { idx ->
-                        Text(
-                            text = "${idx + 1}",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = MintMonoFontFamily,
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp
-                            ),
-                            color = tokens.codeMutedText
-                        )
-                    }
+                    // One Text for the whole gutter keeps typing cheap on large files.
+                    val gutterText = remember(lines.size) { (1..lines.size).joinToString("\n") }
+                    Text(
+                        text = gutterText,
+                        textAlign = TextAlign.End,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = MintMonoFontFamily,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp
+                        ),
+                        color = tokens.codeMutedText
+                    )
                 }
+                val language = remember(activeTab.title) { CodeLanguage.forFileName(activeTab.title) }
+                val colors = remember(tokens.isDark) { syntaxColors(tokens.isDark) }
+                val highlighting = remember(language, colors) { SyntaxVisualTransformation(language, colors) }
                 BasicTextField(
                     value = activeTab.content,
                     onValueChange = onEditContent,
+                    visualTransformation = highlighting,
                     textStyle = MaterialTheme.typography.bodySmall.copy(
                         fontFamily = MintMonoFontFamily,
                         fontSize = 12.sp,
@@ -686,6 +744,40 @@ private fun IdeEditorPane(
                 }
             }
         }
+    }
+}
+
+private fun syntaxColors(isDark: Boolean): Map<SyntaxKind, Color> = if (isDark) {
+    mapOf(
+        SyntaxKind.KEYWORD to Color(0xFF569CD6),
+        SyntaxKind.STRING to Color(0xFFCE9178),
+        SyntaxKind.COMMENT to Color(0xFF6A9955),
+        SyntaxKind.NUMBER to Color(0xFFB5CEA8)
+    )
+} else {
+    mapOf(
+        SyntaxKind.KEYWORD to Color(0xFF0000FF),
+        SyntaxKind.STRING to Color(0xFFA31515),
+        SyntaxKind.COMMENT to Color(0xFF008000),
+        SyntaxKind.NUMBER to Color(0xFF098658)
+    )
+}
+
+/** Colors tokens without changing the text, so cursor and selection offsets map one-to-one. */
+private class SyntaxVisualTransformation(
+    private val language: CodeLanguage?,
+    private val colors: Map<SyntaxKind, Color>
+) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val spans = SyntaxHighlighter.highlight(text.text, language)
+        if (spans.isEmpty()) return TransformedText(text, OffsetMapping.Identity)
+        val styled = buildAnnotatedString {
+            append(text.text)
+            spans.forEach { span ->
+                colors[span.kind]?.let { addStyle(SpanStyle(color = it), span.start, span.end) }
+            }
+        }
+        return TransformedText(styled, OffsetMapping.Identity)
     }
 }
 

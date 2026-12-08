@@ -65,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.DesktopEnvironment
 import com.example.model.MintAppId
+import com.example.model.showInLauncher
 import com.example.ui.components.badgeColor
 import com.example.ui.components.icon
 import com.example.ui.theme.MintMonoFontFamily
@@ -93,10 +94,10 @@ fun CinnamonMenuOverlay(
     val query = uiState.menuSearchQuery.trim().lowercase()
     val filteredApps = remember(query) {
         MintAppId.entries.filter { app ->
-            query.isEmpty() ||
+            app.showInLauncher && (query.isEmpty() ||
                 app.titleFr.lowercase().contains(query) ||
                 app.subtitleFr.lowercase().contains(query) ||
-                app.categoryFr.lowercase().contains(query)
+                app.categoryFr.lowercase().contains(query))
         }
     }
 

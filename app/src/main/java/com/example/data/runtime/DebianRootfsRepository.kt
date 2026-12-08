@@ -96,7 +96,7 @@ class DebianRootfsRepository(context: Context) {
             # Guide rapide ShellDesk
             
             - Terminal local (`/system/bin/sh`) avec outils intégrés : `git`, `rg`, `diff`, `sqlite3`, `xxd`, `strings`, `dig`, `nc`, `ss`, `http`, `curl`, `jq`, `ollama`, `llm`.
-            - Applications incluses : Éditeur de code, Éditeur d'images, Éditeur de texte, Bureau distant (SSH / VNC), Client IA / LLM (GGUF local & API), Navigateur Web.
+            - Applications incluses : Éditeur de code, Éditeur de texte, Visionneuse d'images, Bureau distant (SSH / VNC), Client IA / LLM (GGUF local & API), Navigateur Web.
             - Clic droit (souris) ou appui long (tactile) dans **Fichiers** et sur le **Bureau** pour accéder aux actions contextuelles.
             """.trimIndent()
         )

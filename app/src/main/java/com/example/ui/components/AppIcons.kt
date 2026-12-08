@@ -9,6 +9,7 @@ import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.IntegrationInstructions
 import androidx.compose.material.icons.rounded.ManageAccounts
 import androidx.compose.material.icons.rounded.MonitorHeart
@@ -26,7 +27,7 @@ fun MintAppId.icon(): ImageVector = when (this) {
     MintAppId.FILES -> Icons.Rounded.Folder
     MintAppId.EDITOR -> Icons.Rounded.EditNote
     MintAppId.CODE_IDE -> Icons.Rounded.IntegrationInstructions
-    MintAppId.IMAGE_EDITOR -> Icons.Rounded.Brush
+    MintAppId.IMAGE_VIEWER -> Icons.Rounded.Image
     MintAppId.OLLAMA_CODEX -> Icons.Rounded.Hub
     MintAppId.REMOTE_DESKTOP -> Icons.Rounded.CastConnected
     MintAppId.BROWSER -> Icons.Rounded.Public
@@ -44,7 +45,7 @@ fun MintAppId.badgeColor(primaryAccent: Color): Color = when (this) {
     MintAppId.FILES -> primaryAccent
     MintAppId.EDITOR -> Color(0xFF4EA8DE)
     MintAppId.CODE_IDE -> Color(0xFF007ACC)
-    MintAppId.IMAGE_EDITOR -> Color(0xFF7C4D3A)
+    MintAppId.IMAGE_VIEWER -> Color(0xFF7C4D3A)
     MintAppId.OLLAMA_CODEX -> Color(0xFF10A37F)
     MintAppId.REMOTE_DESKTOP -> Color(0xFF0EA5E9)
     MintAppId.BROWSER -> Color(0xFFE76F51)

@@ -318,11 +318,11 @@ class ShellEngine(private val repository: MintRepository) {
                 emitLine("Ouverture de l'éditeur de code : $virtual", TerminalLineType.INFO)
                 return@withContext
             }
-            "gimp", "paint", "dessin" -> {
+            "eog", "feh", "visionneuse" -> {
                 val arg = withoutSudo.removePrefix(firstWord).trim().ifEmpty { null }
                 val virtual = arg?.let { toVirtualDisplayPath(it) }
-                callbacks?.onOpenApp(MintAppId.IMAGE_EDITOR, virtual)
-                emitLine("Ouverture de l'éditeur d'images${virtual?.let { " : $it" } ?: ""}", TerminalLineType.INFO)
+                callbacks?.onOpenApp(MintAppId.IMAGE_VIEWER, virtual)
+                emitLine("Ouverture de la visionneuse d'images${virtual?.let { " : $it" } ?: ""}", TerminalLineType.INFO)
                 return@withContext
             }
             "ollama-gui", "codex-gui", "llm-gui" -> {

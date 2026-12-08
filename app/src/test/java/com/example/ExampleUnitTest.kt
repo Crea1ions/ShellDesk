@@ -12,7 +12,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import com.example.data.runtime.ShellIdentity.UsernameError
+import com.example.domain.SyntaxKind
 import com.example.model.FileOpenTarget
+import com.example.model.showInLauncher
+import com.example.model.supportsMultipleWindows
 import org.junit.Test
 import java.io.ByteArrayInputStream
 
@@ -52,6 +55,50 @@ class ExampleUnitTest {
         assertEquals(FileOpenTarget.IMAGE, r("Photo.JPG", false))
         assertEquals(FileOpenTarget.ZIP_ARCHIVE, r("a.ZIP", false))
         assertEquals(FileOpenTarget.DEB_PACKAGE, r("tool_1.0_arm64.deb", false))
+    }
+
+    @Test
+    fun `only the text editor and the image viewer are hidden from the launcher and it stays a registered multi-window app`() {
+        val hidden = com.example.model.MintAppId.entries.filter { !it.showInLauncher }
+        assertEquals(listOf(com.example.model.MintAppId.EDITOR, com.example.model.MintAppId.IMAGE_VIEWER), hidden)
+        assertTrue(com.example.model.MintAppId.CODE_IDE.showInLauncher)
+        assertTrue(com.example.model.MintAppId.EDITOR.supportsMultipleWindows())
+    }
+
+    @Test
+    fun `syntax highlighter colors comments strings numbers and keywords per language`() {
+        fun kinds(text: String, lang: com.example.domain.CodeLanguage?) =
+            com.example.domain.SyntaxHighlighter.highlight(text, lang).map { it.kind to text.substring(it.start, it.end) }
+
+        assertEquals(
+            listOf(SyntaxKind.KEYWORD to "val", SyntaxKind.NUMBER to "42", SyntaxKind.STRING to "\"a // b\"", SyntaxKind.COMMENT to "// done"),
+            kinds("val x = 42 + \"a // b\" // done", com.example.domain.CodeLanguage.KOTLIN).filter { it.second != "x" }
+        )
+        assertEquals(
+            listOf(SyntaxKind.COMMENT to "/* a\nb */", SyntaxKind.KEYWORD to "fn"),
+            kinds("/* a\nb */ fn", com.example.domain.CodeLanguage.RUST)
+        )
+        // Rust lifetime is not a char literal, a real char literal is.
+        assertEquals(listOf(SyntaxKind.KEYWORD to "fn"), kinds("fn f<'a>(x: &'a str)", com.example.domain.CodeLanguage.RUST))
+        assertEquals(listOf(SyntaxKind.STRING to "'x'"), kinds("'x'", com.example.domain.CodeLanguage.KOTLIN))
+        assertEquals(
+            listOf(SyntaxKind.COMMENT to "# note", SyntaxKind.KEYWORD to "def", SyntaxKind.STRING to "\"\"\"doc\n\"\"\""),
+            kinds("# note\ndef f():\n    \"\"\"doc\n\"\"\"", com.example.domain.CodeLanguage.PYTHON).filter { it.second != "f" }
+        )
+        // '#' inside a shell expansion is not a comment; JSON literals are keywords.
+        assertEquals(emptyList<Pair<com.example.domain.SyntaxKind, String>>(), kinds("echo \$#", null))
+        assertEquals(listOf(SyntaxKind.KEYWORD to "echo"), kinds("echo \$#", com.example.domain.CodeLanguage.SHELL))
+        assertEquals(
+            listOf(SyntaxKind.STRING to "\"k\"", SyntaxKind.KEYWORD to "true", SyntaxKind.NUMBER to "1.5"),
+            kinds("{\"k\": true, \"n\": 1.5}", com.example.domain.CodeLanguage.JSON).filter { it.second != "\"n\"" }
+        )
+        assertEquals(com.example.domain.CodeLanguage.PYTHON, com.example.domain.CodeLanguage.forFileName("tool.PY"))
+        assertEquals(null, com.example.domain.CodeLanguage.forFileName("README.md"))
+        assertTrue(
+            com.example.domain.SyntaxHighlighter.highlight(
+                "val a = 1\n".repeat(com.example.domain.SyntaxHighlighter.MAX_HIGHLIGHT_CHARS), com.example.domain.CodeLanguage.KOTLIN
+            ).isEmpty()
+        )
     }
 
     @Test
@@ -182,7 +229,7 @@ class ExampleUnitTest {
             assertTrue("Missing command $cmd", cmd in com.example.domain.AptToolRunner.SUPPORTED_COMMANDS)
         }
         assertEquals("Éditeur de code", com.example.model.MintAppId.CODE_IDE.titleFr)
-        assertEquals("Éditeur d'images", com.example.model.MintAppId.IMAGE_EDITOR.titleFr)
+        assertEquals("Visionneuse d'images", com.example.model.MintAppId.IMAGE_VIEWER.titleFr)
         assertEquals("Client IA / LLM", com.example.model.MintAppId.OLLAMA_CODEX.titleFr)
         assertEquals("Navigateur Web", com.example.model.MintAppId.BROWSER.titleFr)
         assertEquals("Éditeur de texte", com.example.model.MintAppId.EDITOR.titleFr)

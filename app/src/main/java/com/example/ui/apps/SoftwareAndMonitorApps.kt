@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -176,12 +175,6 @@ fun SoftwareManagerApp(
                         subtitle = "Projets, rg & Git",
                         icon = Icons.Rounded.IntegrationInstructions,
                         onOpen = { viewModel.openApp(MintAppId.CODE_IDE) }
-                    )
-                    IntegratedSuitePill(
-                        title = "Éditeur d'images",
-                        subtitle = "Dessin & filtres",
-                        icon = Icons.Rounded.Brush,
-                        onOpen = { viewModel.openApp(MintAppId.IMAGE_EDITOR) }
                     )
                     IntegratedSuitePill(
                         title = "Client IA / LLM",

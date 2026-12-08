@@ -15,6 +15,7 @@ import com.example.model.MintAppId
 import com.example.model.PanelPosition
 import com.example.model.WallpaperPreset
 import com.example.model.TerminalLine
+import com.example.ui.viewmodel.CodeTab
 import com.example.ui.viewmodel.DesktopViewModel
 import com.example.ui.viewmodel.UnsavedCloseDecision
 import com.example.ui.viewmodel.UnsavedFollowUp
@@ -344,5 +345,54 @@ class ExampleRobolectricTest {
         awaitCondition { viewModel.uiState.value.activeWindowId == editor.id }
         assertEquals(1, viewModel.uiState.value.windows.count { it.appId == MintAppId.EDITOR })
         assertEquals("print(2)", viewModel.uiState.value.editorWindowStates.getValue(editor.id).content)
+    }
+
+    @Test
+    fun `reopening the same target in an open code editor window bumps the open request`() = runBlocking {
+        val viewModel = readyViewModel()
+        val path = "/home/mint/Documents/same.py"
+        viewModel.repository.rootfs.writeTextFile(path, "x = 1")
+
+        viewModel.openApp(MintAppId.CODE_IDE, path)
+        val first = viewModel.uiState.value.windows.single { it.appId == MintAppId.CODE_IDE }
+        assertEquals(path, first.targetPath)
+
+        viewModel.openApp(MintAppId.CODE_IDE, path)
+        val second = viewModel.uiState.value.windows.single { it.appId == MintAppId.CODE_IDE }
+        assertEquals(first.openRequestId + 1, second.openRequestId)
+
+        viewModel.openApp(MintAppId.CODE_IDE)
+        assertEquals(second.openRequestId, viewModel.uiState.value.windows.single { it.appId == MintAppId.CODE_IDE }.openRequestId)
+    }
+
+    @Test
+    fun `opening an image from the file manager uses the read-only image viewer`() = runBlocking {
+        val viewModel = readyViewModel()
+        val path = "/home/mint/Images/photo.png"
+        viewModel.repository.rootfs.writeTextFile(path, "not-really-a-png")
+        val node = viewModel.repository.rootfs.getNode(path)!!
+
+        viewModel.openNode(node)
+        val window = viewModel.uiState.value.windows.single { it.appId == MintAppId.IMAGE_VIEWER }
+        assertEquals(path, window.targetPath)
+        assertTrue(viewModel.uiState.value.windows.none { it.appId == MintAppId.EDITOR })
+    }
+
+    @Test
+    fun `code editor tabs live in the view model and are dropped with their window`() = runBlocking {
+        val viewModel = readyViewModel()
+        viewModel.openApp(MintAppId.CODE_IDE)
+        val windowId = viewModel.uiState.value.windows.single { it.appId == MintAppId.CODE_IDE }.id
+
+        val tab = CodeTab("/home/mint/Documents/a.kt", "a.kt", "fun main() {}", dirty = true)
+        viewModel.updateCodeState(windowId) { it.copy(tabs = it.tabs + tab, activePath = tab.virtualPath) }
+        val restored = viewModel.uiState.value.codeStateFor(windowId)
+        assertEquals(listOf(tab), restored.tabs)
+        assertEquals(tab.virtualPath, restored.activePath)
+
+        viewModel.closeWindow(windowId)
+        assertTrue(viewModel.uiState.value.codeWindowStates.isEmpty())
+        viewModel.updateCodeState(windowId) { it.copy(tabs = listOf(tab)) }
+        assertTrue(viewModel.uiState.value.codeWindowStates.isEmpty())
     }
 }

@@ -66,7 +66,7 @@ Local inference capabilities depend on the device hardware and the availability 
 #### Additional Applications
 - Integrated web browser.
 - Text editor.
-- Image editor.
+- Image viewer (read-only).
 - System information and monitoring.
 - Application settings and customization.
 
@@ -222,7 +222,7 @@ adb devices
 Install ShellDesk:
 
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install --no-streaming -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ---

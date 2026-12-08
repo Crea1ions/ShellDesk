@@ -67,7 +67,7 @@ enum class MintAppId(
     FILES("Fichiers", "Explorateur & archives", "Accessoires", "app_files"),
     EDITOR("Éditeur de texte", "Notes et documents texte", "Bureautique", "app_editor"),
     CODE_IDE("Éditeur de code", "Projets, recherche rg & Git", "Développement", "app_code_ide"),
-    IMAGE_EDITOR("Éditeur d'images", "Dessin, retouche & filtres", "Graphisme", "app_image_editor"),
+    IMAGE_VIEWER("Visionneuse d'images", "Aperçu des images (lecture seule)", "Graphisme", "app_image_viewer"),
     OLLAMA_CODEX("Client IA / LLM", "Modèle local GGUF & API Ollama", "Développement", "app_ollama_codex"),
     REMOTE_DESKTOP("Bureau distant", "SSH, VNC & code-server", "Internet", "app_remote_desktop"),
     BROWSER("Navigateur Web", "Navigation WebView intégrée", "Internet", "app_browser"),
@@ -80,6 +80,14 @@ enum class MintAppId(
     DISPLAY("Écrans", "Résolution, échelle et sorties", "Préférences", "app_display")
 }
 
+/**
+ * Whether the app appears in the navigation menu, the launcher shortcut picker and the sidebar launcher.
+ * The text editor and the image viewer stay fully registered (routing, windows, file opening) but are
+ * reached through file opening / dedicated commands only.
+ */
+val MintAppId.showInLauncher: Boolean
+    get() = this != MintAppId.EDITOR && this != MintAppId.IMAGE_VIEWER
+
 fun MintAppId.supportsMultipleWindows(): Boolean = when (this) {
     MintAppId.FILES, MintAppId.TERMINAL, MintAppId.EDITOR -> true
     else -> false
@@ -88,14 +96,14 @@ fun MintAppId.supportsMultipleWindows(): Boolean = when (this) {
 fun MintAppId.minWindowWidthDp(): Float = when (this) {
     MintAppId.TERMINAL -> 260f
     MintAppId.FILES, MintAppId.EDITOR -> 270f
-    MintAppId.CODE_IDE, MintAppId.IMAGE_EDITOR -> 290f
+    MintAppId.CODE_IDE, MintAppId.IMAGE_VIEWER -> 290f
     MintAppId.BROWSER, MintAppId.REMOTE_DESKTOP -> 280f
     else -> 260f
 }
 
 fun MintAppId.minWindowHeightDp(): Float = when (this) {
     MintAppId.TERMINAL -> 180f
-    MintAppId.IMAGE_EDITOR, MintAppId.CODE_IDE -> 240f
+    MintAppId.IMAGE_VIEWER, MintAppId.CODE_IDE -> 240f
     else -> 210f
 }
 
@@ -119,7 +127,9 @@ data class DesktopWindow(
     val targetPath: String? = null,
     val minWidthDp: Float = appId.minWindowWidthDp(),
     val minHeightDp: Float = appId.minWindowHeightDp(),
-    val wasMaximizedBeforeMinimize: Boolean = false
+    val wasMaximizedBeforeMinimize: Boolean = false,
+    // Bumped each time an already-open window is asked to open a target, so the app can react even to an identical path.
+    val openRequestId: Int = 0
 )
 
 data class LinuxFileNode(

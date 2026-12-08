@@ -78,6 +78,22 @@ data class EditorWindowState(
     val dirty: Boolean = false
 )
 
+data class CodeTab(
+    val virtualPath: String,
+    val title: String,
+    val content: String,
+    val dirty: Boolean = false
+)
+
+/** Code editor state lives here (not in the composition) so open tabs and unsaved edits survive recreation. */
+data class CodeEditorWindowState(
+    val tabs: List<CodeTab> = emptyList(),
+    val activePath: String? = null,
+    val workspacePath: String? = null,
+    // Last window.openRequestId already applied, to avoid re-opening the target after the UI is recreated.
+    val handledOpenRequest: Int = -1
+)
+
 data class TerminalWindowState(
     val lines: List<TerminalLine> = emptyList(),
     val cwd: String = "/home/mint",
@@ -163,6 +179,7 @@ data class DesktopUiState(
     val editorContent: String = "",
     val editorDirty: Boolean = false,
     val editorWindowStates: Map<String, EditorWindowState> = emptyMap(),
+    val codeWindowStates: Map<String, CodeEditorWindowState> = emptyMap(),
     // Browser state
     val browserUrl: String = "about:home",
     // Storage breakdown
@@ -192,6 +209,8 @@ data class DesktopUiState(
             isSearchActive = fileSearchQuery.isNotBlank()
         )
     }
+
+    fun codeStateFor(windowId: String): CodeEditorWindowState = codeWindowStates[windowId] ?: CodeEditorWindowState()
 
     fun editorStateFor(windowId: String): EditorWindowState {
         return editorWindowStates[windowId] ?: EditorWindowState(
@@ -902,6 +921,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                                 zIndex = nextZIndex,
                                 workspace = current.currentWorkspace,
                                 targetPath = targetPath ?: w.targetPath,
+                                openRequestId = if (targetPath != null) w.openRequestId + 1 else w.openRequestId,
                                 wasMaximizedBeforeMinimize = false
                             )
                         } else w
@@ -920,7 +940,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         val stageH = state.stageHeightDp.coerceAtLeast(220f)
         val offsetStep = (state.windows.count { it.workspace == state.currentWorkspace } % 5) * 18f
         val desiredW = when (appId) {
-            MintAppId.FILES, MintAppId.SOFTWARE, MintAppId.BROWSER, MintAppId.CODE_IDE, MintAppId.IMAGE_EDITOR -> 680f
+            MintAppId.FILES, MintAppId.SOFTWARE, MintAppId.BROWSER, MintAppId.CODE_IDE, MintAppId.IMAGE_VIEWER -> 680f
             MintAppId.TERMINAL, MintAppId.EDITOR, MintAppId.ADMIN, MintAppId.OLLAMA_CODEX, MintAppId.REMOTE_DESKTOP -> 580f
             else -> 520f
         }
@@ -1156,6 +1176,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                 .maxByOrNull { it.zIndex }?.id
             val nextFileStates = state.fileWindowStates - windowId
             val nextEditorStates = state.editorWindowStates - windowId
+            val nextCodeStates = state.codeWindowStates - windowId
             val nextTermStates = state.terminalWindowStates - windowId
 
             if (closingTerminal && remaining.none { it.appId == MintAppId.TERMINAL }) {
@@ -1164,6 +1185,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                     activeWindowId = nextActive,
                     fileWindowStates = nextFileStates,
                     editorWindowStates = nextEditorStates,
+                    codeWindowStates = nextCodeStates,
                     terminalWindowStates = nextTermStates,
                     terminalLines = buildWelcomeTerminalLines(physicalHome),
                     terminalCwd = physicalHome.ifEmpty { state.terminalCwd },
@@ -1176,6 +1198,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                     activeWindowId = nextActive,
                     fileWindowStates = nextFileStates,
                     editorWindowStates = nextEditorStates,
+                    codeWindowStates = nextCodeStates,
                     terminalWindowStates = nextTermStates
                 )
             }
@@ -1334,7 +1357,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                 else openApp(MintAppId.FILES, node.virtualPath)
             FileOpenTarget.DEB_PACKAGE -> installDebFromPath(node.virtualPath)
             FileOpenTarget.ZIP_ARCHIVE -> extractZipNode(node.virtualPath)
-            FileOpenTarget.IMAGE -> openApp(MintAppId.IMAGE_EDITOR, node.virtualPath)
+            FileOpenTarget.IMAGE -> openApp(MintAppId.IMAGE_VIEWER, node.virtualPath)
             FileOpenTarget.TEXT_EDITOR -> openFileInEditor(node.virtualPath)
         }
     }
@@ -1676,6 +1699,14 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 showSnackbar(res.exceptionOrNull()?.message ?: "Impossible d'ouvrir ce fichier")
             }
+        }
+    }
+
+    /** Atomically updates one code editor window; ignored once the window is closed. */
+    fun updateCodeState(windowId: String, transform: (CodeEditorWindowState) -> CodeEditorWindowState) {
+        _uiState.update { cur ->
+            if (cur.windows.none { it.id == windowId }) return@update cur
+            cur.copy(codeWindowStates = cur.codeWindowStates + (windowId to transform(cur.codeStateFor(windowId))))
         }
     }
 
@@ -2119,7 +2150,8 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                     isNotificationCenterOpen = false,
                     windows = emptyList(),
                     activeWindowId = null,
-                    editorWindowStates = emptyMap()
+                    editorWindowStates = emptyMap(),
+                    codeWindowStates = emptyMap()
                 )
             }
             if (active != null) {

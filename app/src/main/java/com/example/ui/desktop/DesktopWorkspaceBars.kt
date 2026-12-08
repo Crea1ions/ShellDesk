@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.DesktopWindow
 import com.example.model.MintAppId
+import com.example.model.showInLauncher
 import com.example.model.WindowStateMode
 import com.example.model.supportsMultipleWindows
 import com.example.ui.components.badgeColor
@@ -101,6 +102,7 @@ fun UnifiedWorkspaceSidebar(
     val pinnedApps = remember(uiState.activeProfile.pinnedAppsCsv) {
         uiState.activeProfile.pinnedAppsCsv.split(',')
             .mapNotNull { name -> MintAppId.entries.firstOrNull { it.name == name } }
+            .filter { it.showInLauncher }
     }
     val pinnedSet = remember(pinnedApps) { pinnedApps.map { it.name }.toSet() }
 
@@ -493,11 +495,13 @@ private fun SidebarOpenTabItem(
                     onClick = { tabContextOpen = false; onOpenNewWindow() }
                 )
             }
-            DropdownMenuItem(
-                leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                text = { Text(if (isPinned) "Retirer du lanceur" else "Épingler au lanceur") },
-                onClick = { tabContextOpen = false; onTogglePin() }
-            )
+            if (window.appId.showInLauncher) {
+                DropdownMenuItem(
+                    leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    text = { Text(if (isPinned) "Retirer du lanceur" else "Épingler au lanceur") },
+                    onClick = { tabContextOpen = false; onTogglePin() }
+                )
+            }
             (1..4).filter { it != window.workspace }.forEach { ws ->
                 DropdownMenuItem(
                     text = { Text("Déplacer vers l'espace $ws") },
@@ -588,7 +592,7 @@ private fun LauncherShortcutPickerDialog(
                 modifier = Modifier.heightIn(max = 360.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(MintAppId.entries, key = { it.name }) { app ->
+                items(MintAppId.entries.filter { it.showInLauncher }, key = { it.name }) { app ->
                     val pinned = pinnedSet.contains(app.name)
                     Surface(
                         onClick = { onTogglePin(app) },

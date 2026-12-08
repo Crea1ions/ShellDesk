@@ -17,7 +17,7 @@ fun AppWindowContent(
         MintAppId.FILES -> FileManagerApp(window = window, uiState = uiState, viewModel = viewModel)
         MintAppId.EDITOR -> TextEditorApp(window = window, uiState = uiState, viewModel = viewModel)
         MintAppId.CODE_IDE -> CodeStudioApp(window = window, uiState = uiState, viewModel = viewModel)
-        MintAppId.IMAGE_EDITOR -> ImageEditorApp(window = window, uiState = uiState, viewModel = viewModel)
+        MintAppId.IMAGE_VIEWER -> ImageViewerApp(window = window, uiState = uiState, viewModel = viewModel)
         MintAppId.OLLAMA_CODEX -> OllamaCodexApp(uiState = uiState, viewModel = viewModel)
         MintAppId.REMOTE_DESKTOP -> RemoteDesktopApp(window = window, uiState = uiState, viewModel = viewModel)
         MintAppId.BROWSER -> BrowserApp(uiState = uiState, viewModel = viewModel)
