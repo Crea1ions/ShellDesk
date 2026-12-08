@@ -1610,6 +1610,11 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             val res = rootfs.readTextFile(virtualPath)
             if (res.isSuccess) {
                 val content = res.getOrThrow()
+                if (launchWindow) {
+                    // openApp opens a dedicated window and loads the file into it; never overwrite an existing editor window.
+                    openApp(MintAppId.EDITOR, virtualPath)
+                    return@launch
+                }
                 val targetWid = resolveEditorWindowId(windowId)
                 _uiState.update { cur ->
                     val nextMap = if (targetWid != null) {
@@ -1627,7 +1632,6 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                         editorDirty = if (mirror) false else cur.editorDirty
                     )
                 }
-                if (launchWindow) openApp(MintAppId.EDITOR, virtualPath)
             } else {
                 showSnackbar(res.exceptionOrNull()?.message ?: "Impossible d'ouvrir ce fichier")
             }

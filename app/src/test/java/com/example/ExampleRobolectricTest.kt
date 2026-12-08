@@ -10,7 +10,9 @@ import com.example.data.runtime.MintRepository
 import com.example.data.runtime.SystemTelemetryProvider
 import com.example.domain.ShellEngine
 import com.example.domain.ShellSessionCallbacks
+import com.example.model.MintAppId
 import com.example.model.TerminalLine
+import com.example.ui.viewmodel.DesktopViewModel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -19,6 +21,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -104,5 +107,42 @@ class ExampleRobolectricTest {
 
         val profile = database.userProfileDao().getActiveProfileOnce()
         assertEquals("TERMINAL,FILES,CODE_IDE,REMOTE_DESKTOP,OLLAMA_CODEX,BROWSER,SOFTWARE,SETTINGS", profile!!.pinnedAppsCsv)
+    }
+
+    private fun awaitCondition(timeoutMs: Long = 15_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "Condition not met within ${timeoutMs}ms" }
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(20)
+        }
+    }
+
+    @Test
+    fun `opening a file in the text editor never overwrites unsaved edits of an existing editor window`() = runBlocking {
+        val viewModel = DesktopViewModel(context as android.app.Application)
+        awaitCondition { viewModel.uiState.value.isReady }
+        viewModel.repository.rootfs.writeTextFile("/home/mint/Documents/a.txt", "alpha")
+        viewModel.repository.rootfs.writeTextFile("/home/mint/Documents/b.txt", "beta")
+
+        viewModel.openFileInEditor("/home/mint/Documents/a.txt")
+        awaitCondition {
+            viewModel.uiState.value.windows.any { it.appId == MintAppId.EDITOR } &&
+                viewModel.uiState.value.editorWindowStates.values.any { it.content == "alpha" }
+        }
+        val first = viewModel.uiState.value.windows.first { it.appId == MintAppId.EDITOR }
+        viewModel.updateEditorContent("alpha edited", windowId = first.id)
+
+        viewModel.openFileInEditor("/home/mint/Documents/b.txt")
+        awaitCondition {
+            viewModel.uiState.value.editorWindowStates.values.any { it.content == "beta" }
+        }
+
+        val state = viewModel.uiState.value
+        val firstState = state.editorWindowStates.getValue(first.id)
+        assertEquals("/home/mint/Documents/a.txt", firstState.filePath)
+        assertEquals("alpha edited", firstState.content)
+        assertTrue(firstState.dirty)
+        assertEquals(2, state.windows.count { it.appId == MintAppId.EDITOR })
     }
 }
