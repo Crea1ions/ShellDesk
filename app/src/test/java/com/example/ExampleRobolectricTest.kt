@@ -8,6 +8,8 @@ import com.example.data.db.MintDatabase
 import com.example.data.runtime.DebianRootfsRepository
 import com.example.data.runtime.MintRepository
 import com.example.data.runtime.SystemTelemetryProvider
+import com.example.data.db.StackConfigEntity
+import com.example.domain.ProcessSignaler
 import com.example.domain.ShellEngine
 import com.example.domain.ShellSessionCallbacks
 import com.example.model.MintAccent
@@ -394,5 +396,103 @@ class ExampleRobolectricTest {
         assertTrue(viewModel.uiState.value.codeWindowStates.isEmpty())
         viewModel.updateCodeState(windowId) { it.copy(tabs = listOf(tab)) }
         assertTrue(viewModel.uiState.value.codeWindowStates.isEmpty())
+    }
+
+    // --- Real shell scenarios (the host /bin/sh stands in for /system/bin/sh) ---
+
+    private val hostSignaler = ProcessSignaler { pid, signal ->
+        ProcessBuilder("/bin/sh", "-c", "kill -$signal $pid").start().waitFor()
+    }
+
+    private fun hostShell(lines: MutableList<TerminalLine>): ShellEngine {
+        val engine = ShellEngine(repository, shellPath = "/bin/sh", signaler = hostSignaler)
+        engine.attachCallbacks(
+            ShellSessionCallbacks(
+                onAppendLine = { synchronized(lines) { lines += it } },
+                onClearScreen = {},
+                onCwdChanged = {},
+                onOpenApp = { _, _ -> },
+                onClearHistory = {}
+            )
+        )
+        return engine
+    }
+
+    private fun waitUntil(timeoutMs: Long = 15_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition()) {
+            check(System.currentTimeMillis() < deadline) { "Condition not met within ${timeoutMs}ms" }
+            Thread.sleep(25)
+        }
+    }
+
+    private fun texts(lines: MutableList<TerminalLine>) = synchronized(lines) { lines.map { it.text } }
+
+    @Test
+    fun `pipeline through an external stage does not deadlock when stderr is larger than the pipe buffer`() {
+        val lines = mutableListOf<TerminalLine>()
+        val engine = hostShell(lines)
+        val script = java.io.File(context.cacheDir, "noisy.sh").apply {
+            writeText("i=0\nwhile [ \$i -lt 4000 ]; do echo \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\$i\" >&2; i=\$((i+1)); done\necho finished\n")
+        }
+        val worker = Thread { runBlocking { engine.submitInput("whoami | /bin/sh ${script.absolutePath}") } }
+        worker.start()
+        worker.join(30_000)
+        assertTrue("pipeline blocked on a full stderr pipe", !worker.isAlive)
+        assertTrue(texts(lines).contains("finished"))
+        assertEquals(4000, synchronized(lines) { lines.count { it.type == com.example.model.TerminalLineType.ERROR } })
+    }
+
+    @Test
+    fun `ctrl c stops the running command but keeps the shell session and its variables`() {
+        val lines = mutableListOf<TerminalLine>()
+        val engine = hostShell(lines)
+        runBlocking { engine.startOrResetSession("mint", StackConfigEntity(), null) }
+
+        runBlocking { engine.submitInput("FOO=survives") }
+        waitUntil { !engine.isCommandRunning.value }
+        runBlocking { engine.submitInput("/bin/sleep 60") }
+        waitUntil { engine.isCommandRunning.value }
+        Thread.sleep(500) // let `sleep` actually start
+
+        val started = System.currentTimeMillis()
+        runBlocking { engine.interruptCurrentCommand() }
+        assertTrue("Ctrl+C took too long", System.currentTimeMillis() - started < 10_000)
+        assertTrue(!engine.isCommandRunning.value)
+        assertTrue(texts(lines).contains("^C"))
+
+        runBlocking { engine.submitInput("echo value=\$FOO") }
+        waitUntil { texts(lines).contains("value=survives") }
+        runBlocking { engine.closeSession() }
+    }
+
+    @Test
+    fun `an extracted ELF binary explains why it cannot run and leaves the shell alive`() {
+        val lines = mutableListOf<TerminalLine>()
+        val engine = hostShell(lines)
+        runBlocking { engine.startOrResetSession("mint", StackConfigEntity(), null) }
+
+        val interp = "/lib/ld-linux-aarch64.so.1\u0000".toByteArray()
+        val elf = ByteArray(256)
+        elf[0] = 0x7F; elf[1] = 'E'.code.toByte(); elf[2] = 'L'.code.toByte(); elf[3] = 'F'.code.toByte()
+        elf[4] = 2; elf[5] = 1; elf[0x12] = 183.toByte()
+        elf[0x20] = 64; elf[0x36] = 56; elf[0x38] = 1; elf[64] = 3; elf[64 + 8] = 200.toByte(); elf[64 + 32] = interp.size.toByte()
+        interp.copyInto(elf, 200)
+        val bin = java.io.File(repository.rootfs.physicalRootPath, "usr/bin/fakeelf").apply {
+            parentFile?.mkdirs()
+            writeBytes(elf)
+        }
+
+        runBlocking { engine.submitInput("fakeelf --version") }
+        waitUntil { !engine.isCommandRunning.value && texts(lines).any { it.contains("glibc") } }
+        val output = texts(lines).joinToString("\n")
+        assertTrue(output.contains("SELinux"))
+        assertTrue(output.contains("glibc"))
+        assertTrue(output.contains(bin.absolutePath))
+        assertEquals(126, engine.lastExitCode.value)
+
+        runBlocking { engine.submitInput("echo still-alive") }
+        waitUntil { texts(lines).contains("still-alive") }
+        runBlocking { engine.closeSession() }
     }
 }

@@ -13,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import com.example.data.runtime.ShellIdentity.UsernameError
 import com.example.domain.SyntaxKind
+import com.example.domain.ToolSource
 import com.example.model.FileOpenTarget
 import com.example.model.showInLauncher
 import com.example.model.supportsMultipleWindows
@@ -99,6 +100,90 @@ class ExampleUnitTest {
                 "val a = 1\n".repeat(com.example.domain.SyntaxHighlighter.MAX_HIGHLIGHT_CHARS), com.example.domain.CodeLanguage.KOTLIN
             ).isEmpty()
         )
+    }
+
+    @Test
+    fun `tool registry resolves system before jvm before extracted files and lists consistent names`() {
+        val base = java.nio.file.Files.createTempDirectory("registry").toFile()
+        try {
+            val sys = java.io.File(base, "sys").apply { mkdirs() }
+            val extracted = java.io.File(base, "mint").apply { mkdirs() }
+            java.io.File(sys, "toy").writeText("x")
+            java.io.File(extracted, "myscript").writeText("x")
+            val registry = com.example.domain.ToolRegistry(
+                jvmSupports = { it == "git" || it == "toy" },
+                jvmNames = { setOf("git", "toy") },
+                systemDirs = listOf(sys.absolutePath),
+                mintRootBinDirs = { listOf(extracted.absolutePath) }
+            )
+            assertEquals(ToolSource.SYSTEM, registry.resolve("toy").source)
+            assertEquals(java.io.File(sys, "toy").absolutePath, registry.resolve("toy").path)
+            assertEquals(ToolSource.JVM, registry.resolve("/usr/bin/git").source)
+            assertEquals(ToolSource.MINT_ROOT, registry.resolve("myscript").source)
+            assertEquals(ToolSource.NOT_FOUND, registry.resolve("nothing").source)
+            assertEquals(ToolSource.SHELLDESK_APT, registry.resolve("apt").source)
+            assertEquals(ToolSource.SHELLDESK_BUILTIN, registry.resolve("exit").source)
+            assertEquals(ToolSource.GUI_BRIDGE, registry.resolve("visionneuse").source)
+            assertEquals(ToolSource.GUI_BRIDGE, registry.resolve("nano").source)
+            assertTrue(registry.isHandledInProcess("git"))
+            assertFalse(registry.isHandledInProcess("toy"))
+            assertEquals(null, registry.describe("nothing"))
+            assertTrue(registry.describe("git")!!.contains("intégrée"))
+            val names = registry.commandNames()
+            assertTrue(names.containsAll(listOf("toy", "git", "myscript", "apt", "visionneuse", "fichiers")))
+            assertFalse("removed image editor alias must not be proposed", "dessin" in names)
+        } finally {
+            base.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `process tree lists descendants deepest first and survives odd process names`() {
+        val proc = java.nio.file.Files.createTempDirectory("proc").toFile()
+        try {
+            fun stat(pid: Int, comm: String, ppid: Int) {
+                java.io.File(proc, "$pid").mkdirs()
+                java.io.File(proc, "$pid/stat").writeText("$pid ($comm) S $ppid $pid 0 0 -1")
+            }
+            stat(100, "sh", 1)
+            stat(200, "my (weird) name", 100)
+            stat(300, "sleep", 200)
+            stat(400, "other", 1)
+            java.io.File(proc, "self").mkdirs()
+            assertEquals(listOf(300, 200), com.example.domain.ProcessTree.descendants(100, proc))
+            assertEquals(emptyList<Int>(), com.example.domain.ProcessTree.descendants(300, proc))
+        } finally {
+            proc.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `elf inspector explains both barriers for a glibc binary and the architecture mismatch`() {
+        val interp = "/lib/ld-linux-aarch64.so.1\u0000".toByteArray()
+        val elf = ByteArray(256)
+        elf[0] = 0x7F; elf[1] = 'E'.code.toByte(); elf[2] = 'L'.code.toByte(); elf[3] = 'F'.code.toByte()
+        elf[4] = 2; elf[5] = 1
+        elf[0x12] = 62 // x86_64
+        elf[0x20] = 64 // e_phoff
+        elf[0x36] = 56 // e_phentsize
+        elf[0x38] = 1  // e_phnum
+        elf[64] = 3    // PT_INTERP
+        elf[64 + 8] = 200.toByte() // p_offset (little endian)
+        elf[64 + 32] = interp.size.toByte() // p_filesz
+        interp.copyInto(elf, 200)
+
+        val info = com.example.domain.ElfInspector.parse(elf)!!
+        assertEquals(64, info.bits)
+        assertEquals("x86_64", info.archName)
+        assertEquals("/lib/ld-linux-aarch64.so.1", info.interpreter)
+        assertTrue(info.usesGlibc)
+        assertFalse(info.usesBionic)
+
+        val text = com.example.domain.ElfInspector.explain("tool", "/data/x/tool", info, listOf("arm64-v8a"))
+        assertTrue(text.contains("SELinux"))
+        assertTrue(text.contains("glibc"))
+        assertTrue(text.contains("Architecture incompatible"))
+        assertEquals(null, com.example.domain.ElfInspector.parse(ByteArray(32)))
     }
 
     @Test

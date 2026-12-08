@@ -54,16 +54,17 @@ class AptToolRunner(private val repository: MintRepository) {
     fun supports(commandName: String): Boolean =
         commandName in SUPPORTED_COMMANDS || devToolsRunner.supports(commandName)
 
+    /** Shared by the shell dispatcher, `which` and completion so they always agree. */
+    val toolRegistry = ToolRegistry(
+        jvmSupports = ::supports,
+        jvmNames = { SUPPORTED_COMMANDS },
+        mintRootBinDirs = { ToolRegistry.mintRootBinDirs(repository.rootfs.physicalRootPath) }
+    )
+
     suspend fun isCommandInstalled(commandName: String): Boolean = withContext(Dispatchers.IO) {
         if (commandName in BUILTIN_PREINSTALLED_COMMANDS) return@withContext true
         val mintRoot = repository.rootfs.physicalRootPath
-        val binCandidates = listOf(
-            File("$mintRoot/usr/local/bin/$commandName"),
-            File("$mintRoot/usr/bin/$commandName"),
-            File("$mintRoot/bin/$commandName"),
-            File("$mintRoot/usr/sbin/$commandName"),
-            File("$mintRoot/sbin/$commandName")
-        )
+        val binCandidates = ToolRegistry.mintRootBinDirs(mintRoot).map { File(it, commandName) }
         if (binCandidates.any { it.exists() }) return@withContext true
 
         val mappedPackage = COMMAND_TO_PACKAGE[commandName] ?: commandName
@@ -856,19 +857,11 @@ class AptToolRunner(private val repository: MintRepository) {
     private fun runWhich(args: List<String>): ToolExecutionResult {
         val targets = args.filter { !it.startsWith("-") }
         if (targets.isEmpty()) return ToolExecutionResult(1)
-        val mintRoot = repository.rootfs.physicalRootPath
-        val dirs = listOf(
-            "$mintRoot/usr/local/bin",
-            "$mintRoot/usr/bin",
-            "$mintRoot/bin",
-            "/system/bin",
-            "/system/xbin"
-        )
         val out = StringBuilder()
         var allFound = true
         for (cmd in targets) {
-            val found = dirs.map { File(it, cmd) }.firstOrNull { it.exists() }
-            if (found != null) out.append(found.absolutePath).append('\n')
+            val description = toolRegistry.describe(cmd)
+            if (description != null) out.append(description).append('\n')
             else allFound = false
         }
         return ToolExecutionResult(if (allFound) 0 else 1, stdout = out.toString())

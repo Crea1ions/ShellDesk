@@ -1,5 +1,6 @@
 package com.example.domain
 
+import android.os.Build
 import com.example.data.db.StackConfigEntity
 import com.example.data.runtime.DebianRootfsRepository
 import com.example.data.runtime.MintRepository
@@ -13,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,9 +42,14 @@ data class ShellSessionCallbacks(
     val onExitTerminal: () -> Unit = {}
 )
 
-class ShellEngine(private val repository: MintRepository) {
+class ShellEngine(
+    private val repository: MintRepository,
+    private val shellPath: String = DEFAULT_SHELL_PATH,
+    private val signaler: ProcessSignaler = ProcessSignaler.DEFAULT
+) {
 
     private val aptToolRunner = AptToolRunner(repository)
+    private val toolRegistry get() = aptToolRunner.toolRegistry
 
     private fun nextId(): Long = allocateLineId()
 
@@ -54,6 +61,11 @@ class ShellEngine(private val repository: MintRepository) {
     private var stdoutJob: Job? = null
     private var stderrJob: Job? = null
     private var activeToolJob: Job? = null
+
+    // PID of the persistent shell (reported by the shell itself) and of the running external pipeline stage.
+    @Volatile private var shellPid: Int? = null
+    @Volatile private var externalStage: Process? = null
+    @Volatile private var externalStagePid: Int? = null
 
     private var activeUsername: String = ShellIdentity.DEFAULT_USERNAME
     private var activeStackConfig: StackConfigEntity = StackConfigEntity()
@@ -134,23 +146,14 @@ class ShellEngine(private val repository: MintRepository) {
         val mintRoot = repository.rootfs.physicalRootPath
         val homeDir = File(mintRoot, "home/${sanitizeUser(activeUsername)}").apply { mkdirs() }
         val tmpDir = File(mintRoot, "tmp").apply { mkdirs() }
-        val binPath = listOf(
-            "$mintRoot/usr/local/bin",
-            "$mintRoot/usr/bin",
-            "$mintRoot/bin",
-            "$mintRoot/usr/sbin",
-            "$mintRoot/sbin",
-            "/system/bin",
-            "/system/xbin",
-            "/vendor/bin"
-        ).joinToString(":")
+        val binPath = (ToolRegistry.mintRootBinDirs(mintRoot) + ToolRegistry.DEFAULT_SYSTEM_DIRS).joinToString(":")
 
         return mapOf(
             "HOME" to homeDir.absolutePath,
             "MINT_ROOT" to mintRoot,
             "USER" to sanitizeUser(activeUsername),
             "LOGNAME" to sanitizeUser(activeUsername),
-            "SHELL" to "/system/bin/sh",
+            "SHELL" to shellPath,
             "TERM" to "xterm-256color",
             "LANG" to "fr_FR.UTF-8",
             "TMPDIR" to tmpDir.absolutePath,
@@ -165,7 +168,8 @@ class ShellEngine(private val repository: MintRepository) {
     private fun respawnShellLocked(workingDir: File) {
         destroyShellProcessLocked()
 
-        val pb = ProcessBuilder("/system/bin/sh")
+        shellPid = null
+        val pb = ProcessBuilder(shellPath)
         pb.directory(workingDir)
         pb.environment().putAll(buildEnvironmentMap())
 
@@ -174,12 +178,25 @@ class ShellEngine(private val repository: MintRepository) {
         shellWriter = BufferedWriter(OutputStreamWriter(proc.outputStream, Charsets.UTF_8))
         _isSessionActive.value = true
         _isCommandRunning.value = false
+        // The shell reports its own PID so Ctrl+C can signal its children without killing the session.
+        runCatching {
+            shellWriter?.apply {
+                write("printf '${PID_MARKER}%d\\n' \"\$\$\"\n")
+                flush()
+            }
+        }
 
         stdoutJob = scope.launch {
             runCatching {
                 BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8)).use { reader ->
                     var line = reader.readLine()
                     while (line != null) {
+                        val pidIdx = line.indexOf(PID_MARKER)
+                        if (pidIdx >= 0) {
+                            shellPid = line.substring(pidIdx + PID_MARKER.length).trim().toIntOrNull()
+                            line = reader.readLine()
+                            continue
+                        }
                         val markerIdx = line.indexOf(DONE_MARKER)
                         if (markerIdx >= 0) {
                             if (markerIdx > 0) {
@@ -221,17 +238,66 @@ class ShellEngine(private val repository: MintRepository) {
         }
     }
 
+    /**
+     * Ctrl+C. Signals the children of the persistent shell (like a terminal would signal the
+     * foreground job) so the session, its variables and its directory survive. Escalates
+     * SIGINT -> SIGTERM -> SIGKILL, and only restarts the shell when nothing else worked
+     * (e.g. a long shell builtin loop). Background jobs started with `&` are descendants too
+     * and are signalled as well: without a PTY there is no foreground process group to target.
+     */
     suspend fun interruptCurrentCommand() = withContext(Dispatchers.IO) {
+        val hadToolJob = activeToolJob != null
         activeToolJob?.cancel()
         activeToolJob = null
-        processMutex.withLock {
-            emitLine("^C", TerminalLineType.ERROR)
-            _lastExitCode.value = 130
+        stopExternalStage()
+        emitLine("^C", TerminalLineType.ERROR)
+        _lastExitCode.value = 130
+
+        if (hadToolJob || !_isCommandRunning.value) {
             _isCommandRunning.value = false
-            val cwdDir = File(_currentCwd.value).takeIf { it.exists() && it.isDirectory }
-                ?: File(repository.rootfs.physicalRootPath, "home/${sanitizeUser(activeUsername)}").apply { mkdirs() }
-            respawnShellLocked(cwdDir)
+            return@withContext
         }
+        val ended = interruptShellChildren()
+        if (!ended) {
+            processMutex.withLock {
+                _isCommandRunning.value = false
+                val cwdDir = File(_currentCwd.value).takeIf { it.exists() && it.isDirectory }
+                    ?: File(repository.rootfs.physicalRootPath, "home/${sanitizeUser(activeUsername)}").apply { mkdirs() }
+                respawnShellLocked(cwdDir)
+            }
+        }
+    }
+
+    private suspend fun interruptShellChildren(): Boolean {
+        val pid = shellPid ?: return false
+        for ((signal, graceMs) in listOf(
+            ProcessSignals.SIGINT to 1500L,
+            ProcessSignals.SIGTERM to 1000L,
+            ProcessSignals.SIGKILL to 1000L
+        )) {
+            val targets = ProcessTree.descendants(pid)
+            if (targets.isEmpty()) return !_isCommandRunning.value
+            targets.forEach { signaler.send(it, signal) }
+            if (awaitCommandEnd(graceMs)) return true
+        }
+        return false
+    }
+
+    private suspend fun awaitCommandEnd(timeoutMs: Long): Boolean {
+        var waited = 0L
+        while (waited < timeoutMs) {
+            if (!_isCommandRunning.value) return true
+            delay(25)
+            waited += 25
+        }
+        return !_isCommandRunning.value
+    }
+
+    private fun stopExternalStage() {
+        val proc = externalStage ?: return
+        // The stage announced its own PID: kill what it spawned too, not only the wrapper shell.
+        externalStagePid?.let { pid -> ProcessTree.descendants(pid).forEach { signaler.send(it, ProcessSignals.SIGKILL) } }
+        runCatching { proc.destroyForcibly() }
     }
 
     suspend fun submitInput(rawInput: String) = withContext(Dispatchers.IO) {
@@ -276,7 +342,7 @@ class ShellEngine(private val repository: MintRepository) {
         // Check for GUI desktop bridge commands
         val firstWord = withoutSudo.split(Regex("\\s+")).firstOrNull() ?: ""
         when (firstWord) {
-            "nemo", "fichiers" -> {
+            in ToolRegistry.FILES_COMMANDS -> {
                 val arg = withoutSudo.removePrefix(firstWord).trim().ifEmpty { null }
                 val virtualTarget = arg?.let { toVirtualDisplayPath(it) } ?: "/home/$activeUsername"
                 callbacks?.onOpenApp(MintAppId.FILES, virtualTarget)
@@ -299,18 +365,18 @@ class ShellEngine(private val repository: MintRepository) {
                 emitLine("Ouverture de l'éditeur de texte${virtual?.let { " : $it" } ?: ""}", TerminalLineType.INFO)
                 return@withContext
             }
-            "firefox", "chromium", "browser", "navigateur" -> {
+            in ToolRegistry.BROWSER_COMMANDS -> {
                 val url = withoutSudo.removePrefix(firstWord).trim().ifEmpty { null }
                 callbacks?.onOpenApp(MintAppId.BROWSER, url)
                 emitLine("Ouverture du navigateur Web...", TerminalLineType.INFO)
                 return@withContext
             }
-            "mintupdate", "maj" -> {
+            in ToolRegistry.UPDATES_COMMANDS -> {
                 callbacks?.onOpenApp(MintAppId.UPDATES, null)
                 emitLine("Ouverture du gestionnaire de mises à jour...", TerminalLineType.INFO)
                 return@withContext
             }
-            "code", "vscode" -> {
+            in ToolRegistry.CODE_COMMANDS -> {
                 val arg = withoutSudo.removePrefix(firstWord).trim().ifEmpty { null }
                 val target = arg?.let { resolveInCwd(it) }
                 val virtual = target?.let { toVirtualIfInsideRoot(it) } ?: "/home/${sanitizeUser(activeUsername)}/Projets/demo"
@@ -318,19 +384,19 @@ class ShellEngine(private val repository: MintRepository) {
                 emitLine("Ouverture de l'éditeur de code : $virtual", TerminalLineType.INFO)
                 return@withContext
             }
-            "eog", "feh", "visionneuse" -> {
+            in ToolRegistry.IMAGE_VIEWER_COMMANDS -> {
                 val arg = withoutSudo.removePrefix(firstWord).trim().ifEmpty { null }
                 val virtual = arg?.let { toVirtualDisplayPath(it) }
                 callbacks?.onOpenApp(MintAppId.IMAGE_VIEWER, virtual)
                 emitLine("Ouverture de la visionneuse d'images${virtual?.let { " : $it" } ?: ""}", TerminalLineType.INFO)
                 return@withContext
             }
-            "ollama-gui", "codex-gui", "llm-gui" -> {
+            in ToolRegistry.AI_COMMANDS -> {
                 callbacks?.onOpenApp(MintAppId.OLLAMA_CODEX, null)
                 emitLine("Ouverture du client IA / LLM...", TerminalLineType.INFO)
                 return@withContext
             }
-            "ssh", "vnc", "remote", "bureau-distant" -> {
+            in ToolRegistry.REMOTE_COMMANDS -> {
                 val target = withoutSudo.removePrefix(firstWord).trim().ifEmpty { null }
                 callbacks?.onOpenApp(MintAppId.REMOTE_DESKTOP, target)
                 emitLine("Ouverture de Bureau distant (SSH / VNC / code-server)${target?.let { " : $it" } ?: ""}", TerminalLineType.INFO)
@@ -396,8 +462,7 @@ class ShellEngine(private val repository: MintRepository) {
             stages.any { stage ->
                 val cmdToken = tokenizeShellWords(stage.trim(), buildEnvironmentMap()).firstOrNull() ?: return@any false
                 val cmdName = cmdToken.substringAfterLast('/')
-                cmdName in setOf("apt", "apt-get", "apt-cache", "dpkg") ||
-                    (aptToolRunner.supports(cmdName) && !File("/system/bin/$cmdName").exists())
+                toolRegistry.isHandledInProcess(cmdName)
             }
         }
     }
@@ -429,7 +494,7 @@ class ShellEngine(private val repository: MintRepository) {
             val cmdName = cmdToken.substringAfterLast('/')
 
             when {
-                cmdName in setOf("apt", "apt-get", "apt-cache", "dpkg") -> {
+                cmdName in ToolRegistry.APT_COMMANDS -> {
                     val captured = StringBuilder()
                     val code = runAptOrDpkgCommand(tokens) { line ->
                         if (singleStage) {
@@ -446,7 +511,7 @@ class ShellEngine(private val repository: MintRepository) {
                     currentStdin = captured.toString()
                 }
 
-                aptToolRunner.supports(cmdName) && !File("/system/bin/$cmdName").exists() -> {
+                toolRegistry.resolve(cmdName).source == ToolSource.JVM -> {
                     if (!aptToolRunner.isCommandInstalled(cmdName)) {
                         emitLine(
                             "sh: $cmdName: introuvable — installez '$cmdName' avec 'apt install $cmdName' ou depuis la Logithèque.",
@@ -511,7 +576,7 @@ class ShellEngine(private val repository: MintRepository) {
                         fos.write(currentStdin.toByteArray(Charsets.UTF_8))
                     }
                     repository.rootfs.notifyExternalChange()
-                } else if (currentStdin.isNotEmpty() && !(singleStage && cmdName in setOf("apt", "apt-get", "apt-cache", "dpkg"))) {
+                } else if (currentStdin.isNotEmpty() && !(singleStage && cmdName in ToolRegistry.APT_COMMANDS)) {
                     currentStdin.trimEnd('\n').lineSequence().forEach { line ->
                         emitLine(line, TerminalLineType.OUTPUT)
                     }
@@ -526,23 +591,45 @@ class ShellEngine(private val repository: MintRepository) {
         stdinText: String,
         env: Map<String, String>
     ): ToolExecutionResult {
+        var proc: Process? = null
         return try {
             val cwd = File(_currentCwd.value).takeIf { it.exists() && it.isDirectory }
                 ?: File(repository.rootfs.physicalRootPath)
-            val pb = ProcessBuilder("/system/bin/sh", "-c", stageCmd).directory(cwd)
+            val pb = ProcessBuilder(shellPath, "-c", "printf '${PID_MARKER}%d\\n' \"\$\$\" >&2\n$stageCmd").directory(cwd)
             pb.environment().putAll(env)
-            val proc = pb.start()
-            if (stdinText.isNotEmpty()) {
-                proc.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(stdinText) }
-            } else {
-                proc.outputStream.close()
-            }
-            val outText = proc.inputStream.bufferedReader(Charsets.UTF_8).readText()
-            val errText = proc.errorStream.bufferedReader(Charsets.UTF_8).readText()
-            val code = proc.waitFor()
-            ToolExecutionResult(code, stdout = outText, stderr = errText)
+            val started = pb.start()
+            proc = started
+            externalStage = started
+            // stdin, stdout and stderr must be serviced concurrently: reading one pipe to the end
+            // while the child fills another one (>64 KiB) would block both sides forever.
+            val errText = StringBuilder()
+            val errThread = Thread {
+                runCatching {
+                    val reader = started.errorStream.bufferedReader(Charsets.UTF_8)
+                    val first = reader.readLine()
+                    if (first != null && first.startsWith(PID_MARKER)) {
+                        externalStagePid = first.removePrefix(PID_MARKER).trim().toIntOrNull()
+                    } else if (first != null) {
+                        errText.append(first).append('\n')
+                    }
+                    errText.append(reader.readText())
+                }
+            }.apply { isDaemon = true; start() }
+            val inThread = Thread {
+                runCatching { started.outputStream.use { if (stdinText.isNotEmpty()) it.write(stdinText.toByteArray(Charsets.UTF_8)) } }
+            }.apply { isDaemon = true; start() }
+            val outText = started.inputStream.readBytes().toString(Charsets.UTF_8)
+            errThread.join()
+            inThread.join()
+            val code = started.waitFor()
+            ToolExecutionResult(code, stdout = outText, stderr = errText.toString())
         } catch (t: Throwable) {
             ToolExecutionResult(1, stderr = "sh: ${t.message}\n")
+        } finally {
+            if (externalStage === proc) {
+                externalStage = null
+                externalStagePid = null
+            }
         }
     }
 
@@ -553,33 +640,36 @@ class ShellEngine(private val repository: MintRepository) {
             return command
         }
         val cmdName = rawCmd.substringAfterLast('/')
-        if (!rawCmd.contains('/') && File("/system/bin/$cmdName").exists()) return command
+        if (!rawCmd.contains('/') && toolRegistry.resolve(cmdName).source == ToolSource.SYSTEM) return command
 
         val mintRoot = repository.rootfs.physicalRootPath
         val candidates = if (rawCmd.startsWith("/")) {
             listOf(File(rawCmd), File(mintRoot, rawCmd.trimStart('/')))
         } else {
-            listOf(
-                File("$mintRoot/usr/local/bin/$cmdName"),
-                File("$mintRoot/usr/bin/$cmdName"),
-                File("$mintRoot/bin/$cmdName"),
-                File("$mintRoot/usr/sbin/$cmdName"),
-                File("$mintRoot/sbin/$cmdName")
-            )
+            ToolRegistry.mintRootBinDirs(mintRoot).map { File(it, cmdName) }
         }
-        val installedTarget = candidates.firstOrNull { it.exists() && it.isFile } ?: return command
+        // Only files extracted into the ShellDesk root are subject to the ELF restriction: an absolute
+        // path to a system executable (e.g. /system/bin/ls) must be left to the shell untouched.
+        val rootCanonical = runCatching { File(mintRoot).canonicalPath }.getOrDefault(mintRoot)
+        val installedTarget = candidates.firstOrNull { file ->
+            file.isFile && runCatching { file.canonicalPath.startsWith(rootCanonical + File.separator) }.getOrDefault(false)
+        } ?: return command
         val header = readHeaderBytes(installedTarget, 16)
         val restArgs = command.removePrefix(rawCmd).trim()
 
         return when {
             isShebangScript(header) -> {
-                "/system/bin/sh \"${installedTarget.absolutePath}\" $restArgs".trim()
+                "$shellPath \"${installedTarget.absolutePath}\" $restArgs".trim()
             }
             isElfBinary(header) -> {
-                val arch = detectElfArch(header)
-                val msg = "[$cmdName • $arch] Fichiers extraits dans ${installedTarget.absolutePath}, mais Android SELinux (app_data_file W^X) bloque execve() sur les binaires ELF externes. " +
-                    "Utilisez les apps intégrées (code, dessin, llm-gui) ou les outils CLI natifs : git, rg, diff, sqlite3, xxd, strings, sha256sum, dig, nc, ss, http, curl, jq, ollama, llm."
-                "printf '%s\\n' \"$msg\" >&2; return 126"
+                val info = ElfInspector.parse(installedTarget)
+                val msg = if (info != null) {
+                    ElfInspector.explain(cmdName, installedTarget.absolutePath, info, Build.SUPPORTED_ABIS.toList())
+                } else {
+                    "$cmdName : binaire ELF illisible ou corrompu : ${installedTarget.absolutePath}"
+                }
+                // A subshell keeps the persistent shell alive while still reporting status 126.
+                "printf '%s\\n' ${shellQuote(msg)} >&2; (exit 126)"
             }
             else -> command
         }
@@ -844,17 +934,7 @@ class ShellEngine(private val repository: MintRepository) {
 
         if (parts.size == 1 && !endsWithSpace) {
             val prefix = parts.first()
-            val mintRoot = repository.rootfs.physicalRootPath
-            val cmdDirs = listOf("$mintRoot/usr/bin", "$mintRoot/bin", "/system/bin")
-            val realBins = cmdDirs.flatMap { dir ->
-                File(dir).listFiles()?.map { it.name }.orEmpty()
-            }
-            val allCmds = (
-                listOf("apt", "apt-get", "apt-cache", "dpkg", "clear", "exit", "fichiers", "editeur", "navigateur", "code", "dessin", "llm-gui", "ssh", "vnc", "remote") +
-                    AptToolRunner.SUPPORTED_COMMANDS +
-                    realBins
-                ).distinct().sorted()
-            return@withContext allCmds.firstOrNull { it.startsWith(prefix) } ?: input
+            return@withContext toolRegistry.commandNames().firstOrNull { it.startsWith(prefix) } ?: input
         }
 
         // If completing an apt package name
@@ -922,6 +1002,8 @@ class ShellEngine(private val repository: MintRepository) {
         }
     }
 
+    private fun shellQuote(text: String): String = "'" + text.replace("'", "'\\''") + "'"
+
     private fun readHeaderBytes(file: File, count: Int): ByteArray {
         val buf = ByteArray(count)
         return runCatching {
@@ -939,11 +1021,6 @@ class ShellEngine(private val repository: MintRepository) {
         bytes.size >= 4 && bytes[0] == 0x7F.toByte() && bytes[1] == 'E'.code.toByte() &&
             bytes[2] == 'L'.code.toByte() && bytes[3] == 'F'.code.toByte()
 
-    private fun detectElfArch(bytes: ByteArray): String {
-        val bits = if (bytes.size > 4 && bytes[4].toInt() == 2) "64-bit" else "32-bit"
-        return "ELF $bits"
-    }
-
     private fun emitLine(text: String, type: TerminalLineType) {
         callbacks?.onAppendLine(TerminalLine(nextId(), text, type))
     }
@@ -956,6 +1033,8 @@ class ShellEngine(private val repository: MintRepository) {
 
     companion object {
         private const val DONE_MARKER = "__MINT_DONE__:"
+        private const val PID_MARKER = "__MINT_PID__:"
+        const val DEFAULT_SHELL_PATH = "/system/bin/sh"
         private val globalLineId = AtomicLong(100L)
         fun allocateLineId(): Long = globalLineId.incrementAndGet()
 
