@@ -125,16 +125,19 @@ Compatibility with other Android devices remains to be evaluated.
 
 ### Requirements
 
-To build ShellDesk locally, you need:
+To build and test ShellDesk locally, you need:
 
 - Linux, macOS or Windows with a suitable development environment.
-- JDK 17.
+- JDK 17 or newer to build the application.
+- JDK 21 to run the complete test suite, including Robolectric tests.
 - Android SDK.
 - Android SDK Platform 36.1.
 - Android Build Tools 36.0.0.
 - Internet connection for Gradle dependency resolution.
 
 Android Studio is optional. The project can be built directly from the command line using the included Gradle Wrapper.
+
+**Note:** JDK 17 is sufficient for building the application. JDK 21 is required to execute the complete test suite.
 
 ### Clone the Repository
 
@@ -181,6 +184,29 @@ The generated APK will be available at:
 
 ```text
 app/build/outputs/apk/debug/app-debug.apk
+```
+
+### Running Tests
+
+The complete test suite requires JDK 21 because Robolectric tests run on Java 21.
+
+On Linux, configure the Java environment before running the tests:
+
+```bash
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+export PATH="$JAVA_HOME/bin:$PATH"
+```
+
+Run all unit and Robolectric tests:
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+Build the application:
+
+```bash
+./gradlew assembleDebug
 ```
 
 ### Install on an Android Device
