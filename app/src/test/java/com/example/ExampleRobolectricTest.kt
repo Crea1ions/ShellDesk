@@ -13,6 +13,8 @@ import com.example.domain.ShellSessionCallbacks
 import com.example.model.MintAppId
 import com.example.model.TerminalLine
 import com.example.ui.viewmodel.DesktopViewModel
+import com.example.ui.viewmodel.UnsavedCloseDecision
+import com.example.ui.viewmodel.UnsavedFollowUp
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -144,5 +146,91 @@ class ExampleRobolectricTest {
         assertEquals("alpha edited", firstState.content)
         assertTrue(firstState.dirty)
         assertEquals(2, state.windows.count { it.appId == MintAppId.EDITOR })
+    }
+
+    private fun openDirtyEditor(viewModel: DesktopViewModel, path: String): String {
+        runBlocking { viewModel.repository.rootfs.writeTextFile(path, "original") }
+        viewModel.openFileInEditor(path)
+        awaitCondition { viewModel.uiState.value.editorWindowStates.values.any { it.filePath == path && it.content == "original" } }
+        val windowId = viewModel.uiState.value.windows.first { it.appId == MintAppId.EDITOR }.id
+        viewModel.updateEditorContent("changed", windowId = windowId)
+        return windowId
+    }
+
+    @Test
+    fun `closing a dirty text editor asks first and honors cancel discard and save`() = runBlocking {
+        val viewModel = DesktopViewModel(context as android.app.Application)
+        awaitCondition { viewModel.uiState.value.isReady }
+        val path = "/home/mint/Documents/close.txt"
+        val windowId = openDirtyEditor(viewModel, path)
+
+        viewModel.requestCloseWindow(windowId)
+        assertEquals(windowId, viewModel.uiState.value.unsavedClosePrompt?.windowId)
+        viewModel.resolveUnsavedClose(UnsavedCloseDecision.CANCEL)
+        assertEquals(null, viewModel.uiState.value.unsavedClosePrompt)
+        assertEquals("changed", viewModel.uiState.value.editorWindowStates.getValue(windowId).content)
+
+        viewModel.requestCloseWindow(windowId)
+        viewModel.resolveUnsavedClose(UnsavedCloseDecision.DISCARD)
+        awaitCondition { viewModel.uiState.value.windows.none { it.id == windowId } }
+        assertEquals("original", viewModel.repository.rootfs.readTextFile(path).getOrThrow())
+
+        val secondId = openDirtyEditor(viewModel, path)
+        viewModel.requestCloseWindow(secondId)
+        viewModel.resolveUnsavedClose(UnsavedCloseDecision.SAVE)
+        awaitCondition { viewModel.uiState.value.windows.none { it.id == secondId } }
+        assertEquals("changed", viewModel.repository.rootfs.readTextFile(path).getOrThrow())
+    }
+
+    @Test
+    fun `closing a clean text editor needs no confirmation and exit checks minimized dirty editors`() = runBlocking {
+        val viewModel = DesktopViewModel(context as android.app.Application)
+        awaitCondition { viewModel.uiState.value.isReady }
+        val path = "/home/mint/Documents/exit.txt"
+        val windowId = openDirtyEditor(viewModel, path)
+
+        viewModel.minimizeWindow(windowId)
+        viewModel.requestExitApp()
+        assertTrue(viewModel.uiState.value.unsavedClosePrompt?.followUp == UnsavedFollowUp.ExitApp)
+        assertTrue(!viewModel.uiState.value.exitRequested)
+        viewModel.resolveUnsavedClose(UnsavedCloseDecision.DISCARD)
+        awaitCondition { viewModel.uiState.value.exitRequested }
+
+        viewModel.consumeExitRequest()
+        val cleanId = run {
+            viewModel.openFileInEditor(path)
+            awaitCondition { viewModel.uiState.value.windows.any { it.appId == MintAppId.EDITOR } }
+            viewModel.uiState.value.windows.first { it.appId == MintAppId.EDITOR }.id
+        }
+        awaitCondition { viewModel.uiState.value.editorWindowStates[cleanId]?.content == "original" }
+        viewModel.requestCloseWindow(cleanId)
+        assertEquals(null, viewModel.uiState.value.unsavedClosePrompt)
+        assertTrue(viewModel.uiState.value.windows.none { it.id == cleanId })
+    }
+
+    @Test
+    fun `switching user asks about every dirty editor and cancel keeps the session`() = runBlocking {
+        val viewModel = DesktopViewModel(context as android.app.Application)
+        awaitCondition { viewModel.uiState.value.isReady }
+        val firstId = openDirtyEditor(viewModel, "/home/mint/Documents/u1.txt")
+        viewModel.openApp(MintAppId.EDITOR, "/home/mint/Documents/u1.txt", forceNewWindow = true)
+        awaitCondition { viewModel.uiState.value.windows.count { it.appId == MintAppId.EDITOR } == 2 }
+        val secondId = viewModel.uiState.value.windows.first { it.appId == MintAppId.EDITOR && it.id != firstId }.id
+        awaitCondition { viewModel.uiState.value.editorWindowStates[secondId]?.content == "original" }
+        viewModel.updateEditorContent("second change", windowId = secondId)
+
+        val other = viewModel.repository.createUserProfile("alice", "Alice", "Utilisateur", "", 0).getOrThrow()
+        viewModel.switchUser(other.id)
+        assertEquals(UnsavedFollowUp.SwitchUser(other.id), viewModel.uiState.value.unsavedClosePrompt?.followUp)
+        viewModel.resolveUnsavedClose(UnsavedCloseDecision.CANCEL)
+        assertEquals(2, viewModel.uiState.value.windows.size)
+        assertEquals("mint", viewModel.uiState.value.activeProfile.username)
+
+        viewModel.switchUser(other.id)
+        viewModel.resolveUnsavedClose(UnsavedCloseDecision.DISCARD)
+        awaitCondition { viewModel.uiState.value.unsavedClosePrompt != null && viewModel.uiState.value.windows.size == 1 }
+        viewModel.resolveUnsavedClose(UnsavedCloseDecision.DISCARD)
+        awaitCondition { viewModel.uiState.value.activeProfile.username == "alice" }
+        assertTrue(viewModel.uiState.value.windows.isEmpty())
     }
 }

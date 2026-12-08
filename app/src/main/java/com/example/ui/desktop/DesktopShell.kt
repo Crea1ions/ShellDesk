@@ -1,5 +1,7 @@
 package com.example.ui.desktop
 
+import android.app.Activity
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowColumn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +58,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -87,6 +91,7 @@ import com.example.ui.components.desktopContextClickable
 import com.example.ui.theme.ShellTheme
 import com.example.ui.viewmodel.DesktopUiState
 import com.example.ui.viewmodel.DesktopViewModel
+import com.example.ui.viewmodel.UnsavedCloseDecision
 
 @Composable
 fun MintDesktopRoot(
@@ -108,14 +113,33 @@ fun MintDesktopRoot(
 
     BackHandler(
         enabled = uiState.stackConfig.hasCompletedSetup &&
-            (uiState.isMenuOpen || uiState.isNotificationCenterOpen || uiState.isVirtualKeyboardVisible || uiState.activeWindowId != null)
+            (uiState.isMenuOpen || uiState.isNotificationCenterOpen || uiState.isVirtualKeyboardVisible ||
+                uiState.activeWindowId != null || viewModel.hasUnsavedEditorChanges())
     ) {
         when {
             uiState.isMenuOpen -> viewModel.toggleMenu(false)
             uiState.isNotificationCenterOpen -> viewModel.toggleNotificationCenter(false)
             uiState.isVirtualKeyboardVisible -> viewModel.toggleVirtualKeyboard(false)
             uiState.activeWindowId != null -> viewModel.minimizeWindow(uiState.activeWindowId)
+            else -> viewModel.requestExitApp()
         }
+    }
+
+    val context = LocalContext.current
+    LaunchedEffect(uiState.exitRequested) {
+        if (uiState.exitRequested) {
+            viewModel.consumeExitRequest()
+            generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+                .filterIsInstance<Activity>().firstOrNull()?.finish()
+        }
+    }
+
+    uiState.unsavedClosePrompt?.let { prompt ->
+        val fileName = uiState.editorWindowStates[prompt.windowId]?.filePath?.substringAfterLast('/').orEmpty()
+        UnsavedChangesDialog(
+            fileName = fileName,
+            onDecision = { viewModel.resolveUnsavedClose(it) }
+        )
     }
 
     BoxWithConstraints(
@@ -134,7 +158,7 @@ fun MintDesktopRoot(
                         true
                     }
                     ctrl && keyEvent.key == Key.W -> {
-                        viewModel.closeActiveWindow()
+                        viewModel.requestCloseActiveWindow()
                         true
                     }
                     ctrl && keyEvent.key == Key.M -> {
@@ -200,7 +224,7 @@ fun MintDesktopRoot(
                     uiState = uiState,
                     onSwitchWorkspace = { viewModel.switchWorkspace(it) },
                     onSelectWindow = { win -> viewModel.selectOrToggleWindow(win.id) },
-                    onCloseWindow = { viewModel.closeWindow(it) },
+                    onCloseWindow = { viewModel.requestCloseWindow(it) },
                     onMoveWindowToWorkspace = { id, ws -> viewModel.moveWindowToWorkspace(id, ws) },
                     onOpenApp = { viewModel.openApp(it) },
                     onOpenNewWindow = { viewModel.openNewWindow(it) },
@@ -269,7 +293,7 @@ fun MintDesktopRoot(
                                     onFocus = { viewModel.focusWindow(window.id) },
                                     onMinimize = { viewModel.minimizeWindow(window.id) },
                                     onToggleMaximize = { viewModel.toggleMaximizeWindow(window.id) },
-                                    onClose = { viewModel.closeWindow(window.id) },
+                                    onClose = { viewModel.requestCloseWindow(window.id) },
                                     onMoveToWorkspace = { ws -> viewModel.moveWindowToWorkspace(window.id, ws) },
                                     onDrag = { dx, dy -> viewModel.moveWindow(window.id, dx, dy) },
                                     onResizeDirectional = { dl, dt, dr, db ->
@@ -597,4 +621,29 @@ private fun DesktopShortcutIcon(
                 .padding(horizontal = 5.dp, vertical = 2.dp)
         )
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UnsavedChangesDialog(
+    fileName: String,
+    onDecision: (UnsavedCloseDecision) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { onDecision(UnsavedCloseDecision.CANCEL) },
+        title = { Text("Enregistrer les modifications ?") },
+        text = { Text("« $fileName » contient des modifications non enregistrées.") },
+        confirmButton = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(onClick = { onDecision(UnsavedCloseDecision.CANCEL) }) { Text("Annuler") }
+                TextButton(onClick = { onDecision(UnsavedCloseDecision.DISCARD) }) {
+                    Text("Ne pas enregistrer", color = MaterialTheme.colorScheme.error)
+                }
+                TextButton(onClick = { onDecision(UnsavedCloseDecision.SAVE) }) { Text("Enregistrer") }
+            }
+        }
+    )
 }

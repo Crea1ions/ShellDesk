@@ -702,7 +702,7 @@ fun SystemMonitorApp(
                         )
                     }
                     TextButton(onClick = { viewModel.focusWindow(win.id) }) { Text("Afficher") }
-                    IconButton(onClick = { viewModel.closeWindow(win.id) }) {
+                    IconButton(onClick = { viewModel.requestCloseWindow(win.id) }) {
                         Icon(Icons.Rounded.Close, contentDescription = "Terminer ${win.title}", tint = MaterialTheme.colorScheme.error)
                     }
                 }

@@ -83,6 +83,17 @@ data class TerminalWindowState(
     val exitCode: Int = 0
 )
 
+/** What to do once every window with unsaved changes has been resolved. */
+sealed interface UnsavedFollowUp {
+    data object None : UnsavedFollowUp
+    data object ExitApp : UnsavedFollowUp
+    data class SwitchUser(val profileId: Int) : UnsavedFollowUp
+}
+
+data class UnsavedClosePrompt(val windowId: String, val followUp: UnsavedFollowUp = UnsavedFollowUp.None)
+
+enum class UnsavedCloseDecision { SAVE, DISCARD, CANCEL }
+
 data class DesktopUiState(
     val isReady: Boolean = false,
     val isLocked: Boolean = false,
@@ -161,7 +172,9 @@ data class DesktopUiState(
     val telemetry: SystemTelemetry = SystemTelemetry(),
     val telemetryHistory: List<Int> = listOf(10, 12, 11, 14, 13, 12),
     val realProcesses: List<String> = emptyList(),
-    val snackbarMessage: String? = null
+    val snackbarMessage: String? = null,
+    val unsavedClosePrompt: UnsavedClosePrompt? = null,
+    val exitRequested: Boolean = false
 ) {
     fun fileStateFor(windowId: String): FileManagerWindowState {
         return fileWindowStates[windowId] ?: FileManagerWindowState(
@@ -1085,10 +1098,6 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         focusWindow(nextWin.id)
     }
 
-    fun closeActiveWindow() {
-        _uiState.value.activeWindowId?.let { closeWindow(it) }
-    }
-
     fun minimizeActiveWindow() {
         _uiState.value.activeWindowId?.let { minimizeWindow(it) }
     }
@@ -1655,6 +1664,10 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun saveEditorFile(customPath: String? = null, windowId: String? = null) {
+        viewModelScope.launch { persistEditorFile(customPath, windowId) }
+    }
+
+    private suspend fun persistEditorFile(customPath: String?, windowId: String?): Boolean {
         val state = _uiState.value
         val targetWid = resolveEditorWindowId(windowId)
         val edState = targetWid?.let { state.editorStateFor(it) } ?: EditorWindowState(
@@ -1666,25 +1679,88 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             rootfs.normalizeVirtualPath("/home/${state.activeProfile.username}/Documents", it, state.activeProfile.username)
         } ?: edState.filePath
 
-        viewModelScope.launch {
-            val res = rootfs.writeTextFile(targetPath, edState.content)
-            if (res.isSuccess) {
-                _uiState.update { cur ->
-                    val nextMap = if (targetWid != null) {
-                        val prev = cur.editorStateFor(targetWid)
-                        cur.editorWindowStates + (targetWid to prev.copy(filePath = targetPath, dirty = false))
-                    } else cur.editorWindowStates
-                    val mirror = targetWid == null || targetWid == resolveEditorWindowId(null)
-                    cur.copy(
-                        editorWindowStates = nextMap,
-                        editorFilePath = if (mirror) targetPath else cur.editorFilePath,
-                        editorDirty = if (mirror) false else cur.editorDirty
-                    )
-                }
-                showSnackbar("Enregistré : $targetPath")
-            } else {
-                showSnackbar(res.exceptionOrNull()?.message ?: "Erreur de sauvegarde")
+        val res = rootfs.writeTextFile(targetPath, edState.content)
+        if (res.isSuccess) {
+            _uiState.update { cur ->
+                val nextMap = if (targetWid != null) {
+                    val prev = cur.editorStateFor(targetWid)
+                    cur.editorWindowStates + (targetWid to prev.copy(filePath = targetPath, dirty = false))
+                } else cur.editorWindowStates
+                val mirror = targetWid == null || targetWid == resolveEditorWindowId(null)
+                cur.copy(
+                    editorWindowStates = nextMap,
+                    editorFilePath = if (mirror) targetPath else cur.editorFilePath,
+                    editorDirty = if (mirror) false else cur.editorDirty
+                )
             }
+            showSnackbar("Enregistré : $targetPath")
+        } else {
+            showSnackbar(res.exceptionOrNull()?.message ?: "Erreur de sauvegarde")
+        }
+        return res.isSuccess
+    }
+
+    // --- Unsaved changes protection ---
+
+    private fun isEditorWindowDirty(windowId: String): Boolean {
+        val state = _uiState.value
+        val window = state.windows.firstOrNull { it.id == windowId } ?: return false
+        return window.appId == MintAppId.EDITOR && state.editorWindowStates[windowId]?.dirty == true
+    }
+
+    private fun firstDirtyEditorWindowId(): String? =
+        _uiState.value.windows.firstOrNull { isEditorWindowDirty(it.id) }?.id
+
+    /** Closes the window, or asks for confirmation first when it is a text editor with unsaved changes. */
+    fun requestCloseWindow(windowId: String) {
+        if (isEditorWindowDirty(windowId)) {
+            _uiState.update { it.copy(unsavedClosePrompt = UnsavedClosePrompt(windowId)) }
+        } else {
+            closeWindow(windowId)
+        }
+    }
+
+    fun requestCloseActiveWindow() {
+        _uiState.value.activeWindowId?.let { requestCloseWindow(it) }
+    }
+
+    /** Back gesture with no visible window: checks every editor (including minimized ones) before the app exits. */
+    fun requestExitApp() {
+        runAfterUnsavedCheck(UnsavedFollowUp.ExitApp)
+    }
+
+    /** Switching user closes every window, so unsaved editors must be resolved first. */
+    fun switchUser(profileId: Int) {
+        runAfterUnsavedCheck(UnsavedFollowUp.SwitchUser(profileId))
+    }
+
+    private fun runAfterUnsavedCheck(followUp: UnsavedFollowUp) {
+        val dirtyId = firstDirtyEditorWindowId()
+        if (dirtyId != null) {
+            _uiState.update { it.copy(unsavedClosePrompt = UnsavedClosePrompt(dirtyId, followUp)) }
+            return
+        }
+        when (followUp) {
+            UnsavedFollowUp.None -> Unit
+            UnsavedFollowUp.ExitApp -> _uiState.update { it.copy(exitRequested = true) }
+            is UnsavedFollowUp.SwitchUser -> performSwitchUser(followUp.profileId)
+        }
+    }
+
+    fun hasUnsavedEditorChanges(): Boolean = firstDirtyEditorWindowId() != null
+
+    fun resolveUnsavedClose(decision: UnsavedCloseDecision) {
+        val prompt = _uiState.value.unsavedClosePrompt ?: return
+        _uiState.update { it.copy(unsavedClosePrompt = null) }
+        if (decision == UnsavedCloseDecision.CANCEL) return
+        viewModelScope.launch {
+            if (decision == UnsavedCloseDecision.SAVE && !persistEditorFile(null, prompt.windowId)) {
+                // Keep the window open when saving failed so nothing is lost.
+                return@launch
+            }
+            closeWindow(prompt.windowId)
+            // Re-check: other editors may still hold unsaved changes before continuing.
+            if (prompt.followUp != UnsavedFollowUp.None) runAfterUnsavedCheck(prompt.followUp)
         }
     }
 
@@ -1950,7 +2026,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun switchUser(profileId: Int) {
+    private fun performSwitchUser(profileId: Int) {
         viewModelScope.launch {
             val active = repository.switchUserProfile(profileId)
             _uiState.update {
@@ -1960,7 +2036,8 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                     isMenuOpen = false,
                     isNotificationCenterOpen = false,
                     windows = emptyList(),
-                    activeWindowId = null
+                    activeWindowId = null,
+                    editorWindowStates = emptyMap()
                 )
             }
             if (active != null) {
@@ -2068,6 +2145,10 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
 
     fun showSnackbar(message: String) {
         _uiState.update { it.copy(snackbarMessage = message) }
+    }
+
+    fun consumeExitRequest() {
+        _uiState.update { it.copy(exitRequested = false) }
     }
 
     fun dismissSnackbar() {
