@@ -114,7 +114,7 @@ fun CodeStudioApp(
     val scope = rememberCoroutineScope()
     val rootfs = viewModel.repository.rootfs
     val homeVirtual = "/home/${uiState.activeProfile.username}"
-    val defaultWorkspace = "$homeVirtual/Projets/demo-mint"
+    val defaultWorkspace = "$homeVirtual/Projets/demo"
     val devTools = remember(viewModel.repository) { DevToolsRunner(viewModel.repository) }
     val gitRunner = remember(viewModel.repository) { GitCliRunner(viewModel.repository) }
 

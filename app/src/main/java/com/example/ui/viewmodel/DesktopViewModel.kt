@@ -14,6 +14,7 @@ import com.example.data.db.UserProfileEntity
 import com.example.data.runtime.AptSyncStatus
 import com.example.data.runtime.DebianRootfsRepository
 import com.example.data.runtime.MintRepository
+import com.example.data.runtime.ShellIdentity
 import com.example.data.runtime.SystemTelemetryProvider
 import com.example.domain.DeviceRamInfo
 import com.example.domain.LocalLlmStatus
@@ -25,6 +26,8 @@ import com.example.model.DesktopWindow
 import com.example.model.DisplayMode
 import com.example.model.ExecutionBackend
 import com.example.model.ExternalDisplayInfo
+import com.example.model.FileOpenResolver
+import com.example.model.FileOpenTarget
 import com.example.model.InputPeripheralInfo
 import com.example.model.LinuxFileNode
 import com.example.model.MintAccent
@@ -100,9 +103,11 @@ data class DesktopUiState(
     val lockError: String? = null,
     val activeProfile: UserProfileEntity = UserProfileEntity(
         id = 1,
-        username = "mint",
-        fullName = "Utilisateur Mint"
+        username = ShellIdentity.DEFAULT_USERNAME,
+        fullName = "Utilisateur ShellDesk"
     ),
+    // True until the first-run wizard creates the initial profile (the username is chosen there).
+    val needsProfileSetup: Boolean = false,
     val profiles: List<UserProfileEntity> = emptyList(),
     val stackConfig: StackConfigEntity = StackConfigEntity(),
     // Real APT state
@@ -491,6 +496,9 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     private fun bootstrap() {
         viewModelScope.launch {
             repository.initializeIfNeeded()
+            if (!repository.hasProfiles()) {
+                _uiState.update { it.copy(isReady = true, needsProfileSetup = true) }
+            }
             launch {
                 repository.aptSyncStatus.collectLatest { sync ->
                     _uiState.update { it.copy(aptSyncStatus = sync) }
@@ -567,6 +575,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
                             } else current.fileWindowStates
                             current.copy(
                                 isReady = true,
+                                needsProfileSetup = false,
                                 activeProfile = profile,
                                 terminalPhysicalHome = physicalHome,
                                 terminalCwd = if (switchedUser) physicalHome else current.terminalCwd,
@@ -1317,6 +1326,19 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
 
     // --- File Manager & Desktop Files Operations ---
 
+    /** Opens a file or folder with the app chosen by [FileOpenResolver]; shared by the file manager and the desktop. */
+    fun openNode(node: LinuxFileNode, filesWindowId: String? = null) {
+        when (FileOpenResolver.resolve(node.name, node.isDirectory)) {
+            FileOpenTarget.DIRECTORY ->
+                if (filesWindowId != null) navigateFiles(node.virtualPath, windowId = filesWindowId)
+                else openApp(MintAppId.FILES, node.virtualPath)
+            FileOpenTarget.DEB_PACKAGE -> installDebFromPath(node.virtualPath)
+            FileOpenTarget.ZIP_ARCHIVE -> extractZipNode(node.virtualPath)
+            FileOpenTarget.IMAGE -> openApp(MintAppId.IMAGE_EDITOR, node.virtualPath)
+            FileOpenTarget.TEXT_EDITOR -> openFileInEditor(node.virtualPath)
+        }
+    }
+
     fun navigateFiles(virtualPath: String, windowId: String? = null) {
         val targetWid = resolveFileWindowId(windowId)
         val state = _uiState.value
@@ -1620,8 +1642,18 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             if (res.isSuccess) {
                 val content = res.getOrThrow()
                 if (launchWindow) {
-                    // openApp opens a dedicated window and loads the file into it; never overwrite an existing editor window.
-                    openApp(MintAppId.EDITOR, virtualPath)
+                    val state = _uiState.value
+                    val alreadyOpen = state.windows.firstOrNull {
+                        it.appId == MintAppId.EDITOR && state.editorWindowStates[it.id]?.filePath == virtualPath
+                    }
+                    if (alreadyOpen != null) {
+                        // Never duplicate a file across windows: bring the existing one (with its unsaved edits) forward.
+                        if (alreadyOpen.workspace != state.currentWorkspace) switchWorkspace(alreadyOpen.workspace)
+                        focusWindow(alreadyOpen.id)
+                    } else {
+                        // openApp opens a dedicated window and loads the file into it; never overwrite an existing editor window.
+                        openApp(MintAppId.EDITOR, virtualPath)
+                    }
                     return@launch
                 }
                 val targetWid = resolveEditorWindowId(windowId)
@@ -1923,6 +1955,11 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
             showVirtualKeys = showVirtualKeys ?: current.showVirtualKeys,
             uiScale = uiScale ?: current.uiScale
         )
+        if (_uiState.value.needsProfileSetup) {
+            // No profile exists yet: preview the choices in memory only.
+            _uiState.update { it.copy(activeProfile = updated) }
+            return
+        }
         viewModelScope.launch {
             repository.updateProfilePreferences(updated)
         }
@@ -1968,6 +2005,7 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun completeFirstRunSetup(
+        username: String,
         fullName: String,
         darkTheme: Boolean,
         accent: MintAccent,
@@ -1976,19 +2014,38 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
         showSidebarByDefault: Boolean,
         uiScale: Float
     ) {
-        val current = _uiState.value.activeProfile
+        val state = _uiState.value
+        val current = state.activeProfile
         val cleanName = fullName.trim().ifEmpty { current.fullName }
-        val updatedProfile = current.copy(
-            fullName = cleanName,
-            darkTheme = darkTheme,
-            accentId = accent.id,
-            wallpaperId = wallpaper.id,
-            panelPosition = panelPosition.id,
-            showDesktopIcons = true,
-            uiScale = uiScale.coerceIn(0.80f, 1.25f)
-        )
+        val scale = uiScale.coerceIn(0.80f, 1.25f)
         viewModelScope.launch {
-            repository.updateProfilePreferences(updatedProfile)
+            if (state.needsProfileSetup) {
+                val created = repository.createInitialProfile(
+                    username = username,
+                    fullName = cleanName,
+                    darkTheme = darkTheme,
+                    accentId = accent.id,
+                    wallpaperId = wallpaper.id,
+                    panelPosition = panelPosition.id,
+                    uiScale = scale
+                )
+                if (created.isFailure) {
+                    showSnackbar(created.exceptionOrNull()?.message ?: "Impossible de créer le profil")
+                    return@launch
+                }
+            } else {
+                repository.updateProfilePreferences(
+                    current.copy(
+                        fullName = cleanName,
+                        darkTheme = darkTheme,
+                        accentId = accent.id,
+                        wallpaperId = wallpaper.id,
+                        panelPosition = panelPosition.id,
+                        showDesktopIcons = true,
+                        uiScale = scale
+                    )
+                )
+            }
             repository.updateStackConfig(
                 hasCompletedSetup = true,
                 showSidebarByDefault = showSidebarByDefault
@@ -1999,8 +2056,33 @@ class DesktopViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun skipFirstRunSetup() {
+        val state = _uiState.value
         viewModelScope.launch {
+            if (state.needsProfileSetup) {
+                val p = state.activeProfile
+                val created = repository.createInitialProfile(
+                    username = ShellIdentity.DEFAULT_USERNAME,
+                    fullName = p.fullName,
+                    darkTheme = p.darkTheme,
+                    accentId = p.accentId,
+                    wallpaperId = p.wallpaperId,
+                    panelPosition = p.panelPosition,
+                    uiScale = p.uiScale
+                )
+                if (created.isFailure) {
+                    showSnackbar(created.exceptionOrNull()?.message ?: "Impossible de créer le profil")
+                    return@launch
+                }
+            }
             repository.updateStackConfig(hasCompletedSetup = true)
+        }
+    }
+
+    fun renameFullName(profileId: Int, fullName: String) {
+        viewModelScope.launch {
+            val res = repository.updateFullName(profileId, fullName)
+            if (res.isSuccess) showSnackbar("Nom affiché mis à jour")
+            else showSnackbar(res.exceptionOrNull()?.message ?: "Impossible de modifier le nom")
         }
     }
 

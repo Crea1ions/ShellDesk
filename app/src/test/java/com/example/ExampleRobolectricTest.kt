@@ -10,7 +10,10 @@ import com.example.data.runtime.MintRepository
 import com.example.data.runtime.SystemTelemetryProvider
 import com.example.domain.ShellEngine
 import com.example.domain.ShellSessionCallbacks
+import com.example.model.MintAccent
 import com.example.model.MintAppId
+import com.example.model.PanelPosition
+import com.example.model.WallpaperPreset
 import com.example.model.TerminalLine
 import com.example.ui.viewmodel.DesktopViewModel
 import com.example.ui.viewmodel.UnsavedCloseDecision
@@ -51,6 +54,27 @@ class ExampleRobolectricTest {
     @After
     fun teardown() {
         database.close()
+        java.io.File(repository.rootfs.physicalRootPath).deleteRecursively()
+        // The ViewModel uses the process-wide database singleton: keep tests independent.
+        runBlocking(kotlinx.coroutines.Dispatchers.IO) { MintDatabase.getInstance(context).clearAllTables() }
+    }
+
+    private fun createInitialProfile(username: String = "mint") = runBlocking {
+        repository.createInitialProfile(username, "Test", true, "mint_green", "mint_silk", "bottom", 1.0f)
+    }
+
+    /** Starts a ViewModel and completes the first-run wizard when it asks for the initial profile. */
+    private fun readyViewModel(username: String = "mint"): DesktopViewModel {
+        val viewModel = DesktopViewModel(context as android.app.Application)
+        awaitCondition { viewModel.uiState.value.isReady }
+        if (viewModel.uiState.value.needsProfileSetup) {
+            viewModel.completeFirstRunSetup(
+                username, "Test", true, MintAccent.MINT_GREEN, WallpaperPreset.MINT_SILK_DARK,
+                PanelPosition.BOTTOM, true, 1.0f
+            )
+            awaitCondition { viewModel.uiState.value.activeProfile.username == username && !viewModel.uiState.value.needsProfileSetup }
+        }
+        return viewModel
     }
 
     @Test
@@ -95,6 +119,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `desktop Bureau directory is blank by default and setup starts uncompleted`() = runBlocking {
+        createInitialProfile("mint").getOrThrow()
         val desktopNodes = repository.rootfs.listDirectory("/home/mint/Bureau", showHidden = true)
         assertTrue("Desktop Bureau should be blank by default", desktopNodes.isEmpty())
 
@@ -122,8 +147,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `opening a file in the text editor never overwrites unsaved edits of an existing editor window`() = runBlocking {
-        val viewModel = DesktopViewModel(context as android.app.Application)
-        awaitCondition { viewModel.uiState.value.isReady }
+        val viewModel = readyViewModel()
         viewModel.repository.rootfs.writeTextFile("/home/mint/Documents/a.txt", "alpha")
         viewModel.repository.rootfs.writeTextFile("/home/mint/Documents/b.txt", "beta")
 
@@ -159,8 +183,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `closing a dirty text editor asks first and honors cancel discard and save`() = runBlocking {
-        val viewModel = DesktopViewModel(context as android.app.Application)
-        awaitCondition { viewModel.uiState.value.isReady }
+        val viewModel = readyViewModel()
         val path = "/home/mint/Documents/close.txt"
         val windowId = openDirtyEditor(viewModel, path)
 
@@ -184,8 +207,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `closing a clean text editor needs no confirmation and exit checks minimized dirty editors`() = runBlocking {
-        val viewModel = DesktopViewModel(context as android.app.Application)
-        awaitCondition { viewModel.uiState.value.isReady }
+        val viewModel = readyViewModel()
         val path = "/home/mint/Documents/exit.txt"
         val windowId = openDirtyEditor(viewModel, path)
 
@@ -210,8 +232,7 @@ class ExampleRobolectricTest {
 
     @Test
     fun `switching user asks about every dirty editor and cancel keeps the session`() = runBlocking {
-        val viewModel = DesktopViewModel(context as android.app.Application)
-        awaitCondition { viewModel.uiState.value.isReady }
+        val viewModel = readyViewModel()
         val firstId = openDirtyEditor(viewModel, "/home/mint/Documents/u1.txt")
         viewModel.openApp(MintAppId.EDITOR, "/home/mint/Documents/u1.txt", forceNewWindow = true)
         awaitCondition { viewModel.uiState.value.windows.count { it.appId == MintAppId.EDITOR } == 2 }
@@ -232,5 +253,96 @@ class ExampleRobolectricTest {
         viewModel.resolveUnsavedClose(UnsavedCloseDecision.DISCARD)
         awaitCondition { viewModel.uiState.value.activeProfile.username == "alice" }
         assertTrue(viewModel.uiState.value.windows.isEmpty())
+    }
+
+    @Test
+    fun `first start creates no profile and no home until the initial profile is created`() = runBlocking {
+        assertTrue(!repository.hasProfiles())
+        assertTrue(repository.rootfs.listDirectory("/home").isEmpty())
+
+        assertTrue(createInitialProfile("Bad Name").isFailure)
+        assertTrue(createInitialProfile("root").isFailure)
+        assertTrue(!repository.hasProfiles())
+
+        val created = createInitialProfile("alice").getOrThrow()
+        assertEquals("alice", created.username)
+        assertTrue(repository.rootfs.exists("/home/alice/Documents"))
+        assertTrue(!repository.rootfs.exists("/home/mint"))
+        assertEquals("alice", database.userProfileDao().getActiveProfileOnce()!!.username)
+        assertTrue(createInitialProfile("bob").isFailure)
+    }
+
+    @Test
+    fun `wizard completion creates the chosen username and full name stays editable while username does not change`() = runBlocking {
+        val viewModel = DesktopViewModel(context as android.app.Application)
+        awaitCondition { viewModel.uiState.value.isReady }
+        assertTrue(viewModel.uiState.value.needsProfileSetup)
+
+        // Theme previews before the profile exists stay in memory.
+        viewModel.updateThemePreferences(darkTheme = false)
+        assertEquals(false, viewModel.uiState.value.activeProfile.darkTheme)
+
+        viewModel.completeFirstRunSetup(
+            "alice", "Alice Martin", false, MintAccent.TEAL, WallpaperPreset.MINT_SILK_DARK,
+            PanelPosition.BOTTOM, true, 1.0f
+        )
+        awaitCondition { viewModel.uiState.value.activeProfile.username == "alice" && viewModel.uiState.value.stackConfig.hasCompletedSetup }
+        val profile = viewModel.uiState.value.activeProfile
+        assertEquals("Alice Martin", profile.fullName)
+        assertEquals("teal", profile.accentId)
+        assertEquals(false, profile.darkTheme)
+        assertTrue(!viewModel.uiState.value.needsProfileSetup)
+        assertTrue(!viewModel.repository.rootfs.exists("/home/mint"))
+
+        viewModel.renameFullName(profile.id, "Alice M.")
+        awaitCondition { viewModel.uiState.value.activeProfile.fullName == "Alice M." }
+        assertEquals("alice", viewModel.uiState.value.activeProfile.username)
+        viewModel.renameFullName(profile.id, "   ")
+        awaitCondition { viewModel.uiState.value.snackbarMessage != null }
+        assertEquals("Alice M.", viewModel.uiState.value.activeProfile.fullName)
+    }
+
+    @Test
+    fun `terminal prompt echo uses the shelldesk identity`() = runBlocking {
+        val lines = mutableListOf<TerminalLine>()
+        shell.attachCallbacks(
+            ShellSessionCallbacks(
+                onAppendLine = { lines += it },
+                onClearScreen = {},
+                onCwdChanged = {},
+                onOpenApp = { _, _ -> },
+                onClearHistory = {}
+            )
+        )
+        shell.submitInput("whoami")
+        assertEquals("shelldesk@mint:/$ whoami", lines.first().text)
+    }
+
+    @Test
+    fun `new accounts refuse invalid or duplicate identifiers instead of rewriting them`() = runBlocking {
+        createInitialProfile("mint").getOrThrow()
+        assertTrue(repository.createUserProfile("Dev User", "Dev", "Standard", "", 0).isFailure)
+        assertTrue(repository.createUserProfile("mint", "Dup", "Standard", "", 0).isFailure)
+        assertTrue(repository.createUserProfile("dev", "Dev", "Standard", "", 0).isSuccess)
+    }
+
+    @Test
+    fun `opening a code file from the file manager uses the text editor and reopening focuses the same window`() = runBlocking {
+        val viewModel = readyViewModel()
+        val path = "/home/mint/Documents/script.py"
+        viewModel.repository.rootfs.writeTextFile(path, "print(1)")
+        val node = viewModel.repository.rootfs.getNode(path)!!
+
+        viewModel.openNode(node)
+        awaitCondition { viewModel.uiState.value.editorWindowStates.values.any { it.filePath == path && it.content == "print(1)" } }
+        assertTrue(viewModel.uiState.value.windows.none { it.appId == MintAppId.CODE_IDE })
+        val editor = viewModel.uiState.value.windows.single { it.appId == MintAppId.EDITOR }
+        viewModel.updateEditorContent("print(2)", windowId = editor.id)
+
+        viewModel.minimizeWindow(editor.id)
+        viewModel.openNode(node)
+        awaitCondition { viewModel.uiState.value.activeWindowId == editor.id }
+        assertEquals(1, viewModel.uiState.value.windows.count { it.appId == MintAppId.EDITOR })
+        assertEquals("print(2)", viewModel.uiState.value.editorWindowStates.getValue(editor.id).content)
     }
 }

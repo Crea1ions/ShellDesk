@@ -142,19 +142,7 @@ fun FileManagerApp(
     }
 
     fun openNodeAction(node: LinuxFileNode) {
-        val lower = node.name.lowercase()
-        when {
-            node.isDirectory -> viewModel.navigateFiles(node.virtualPath, windowId = windowId)
-            lower.endsWith(".deb") -> viewModel.installDebFromPath(node.virtualPath)
-            lower.endsWith(".zip") -> viewModel.extractZipNode(node.virtualPath)
-            lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".webp") || lower.endsWith(".bmp") ->
-                viewModel.openApp(MintAppId.IMAGE_EDITOR, node.virtualPath)
-            lower.endsWith(".py") || lower.endsWith(".sh") || lower.endsWith(".kt") || lower.endsWith(".rs") ||
-                lower.endsWith(".js") || lower.endsWith(".ts") || lower.endsWith(".json") || lower.endsWith(".md") ||
-                lower.endsWith(".c") || lower.endsWith(".cpp") || lower.endsWith(".h") || lower.endsWith(".toml") ->
-                viewModel.openApp(MintAppId.CODE_IDE, node.virtualPath)
-            else -> viewModel.openFileInEditor(node.virtualPath)
-        }
+        viewModel.openNode(node, filesWindowId = windowId)
     }
 
     val toolbarActions = buildList {

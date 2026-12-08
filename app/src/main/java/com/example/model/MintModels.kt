@@ -52,7 +52,7 @@ enum class CompatibilityTier(val id: String, val labelFr: String, val detailFr: 
 }
 
 enum class PackageSource(val id: String, val labelFr: String) {
-    DEBIAN_APT("apt", "Dépôt Debian / Mint"),
+    DEBIAN_APT("apt", "Dépôt Debian"),
     FLATPAK("flatpak", "Flatpak (Flathub)"),
     LOCAL_DEB("deb", "Paquet .deb manuel")
 }

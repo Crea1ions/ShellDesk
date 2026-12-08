@@ -1,5 +1,6 @@
 package com.example.domain
 
+import com.example.data.runtime.ShellIdentity
 import com.example.data.runtime.DebianRootfsRepository
 import com.example.data.runtime.MintRepository
 import org.eclipse.jgit.api.CreateBranchCommand
@@ -437,7 +438,7 @@ class GitCliRunner(private val repository: MintRepository) {
         val globalCfg = FileBasedConfig(globalConfigFile(username), FS.DETECTED)
         runCatching { globalCfg.load() }
         val gName = globalCfg.getString("user", null, "name")?.takeIf { it.isNotBlank() } ?: username
-        val gEmail = globalCfg.getString("user", null, "email")?.takeIf { it.isNotBlank() } ?: "$username@mint-mobile.local"
+        val gEmail = globalCfg.getString("user", null, "email")?.takeIf { it.isNotBlank() } ?: ShellIdentity.gitEmail(username)
         return gName to gEmail
     }
 

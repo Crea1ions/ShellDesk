@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -43,6 +46,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import com.example.data.db.UserProfileEntity
+import com.example.data.runtime.ShellIdentity
+import com.example.ui.components.SystemUsernameField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -236,6 +242,7 @@ fun UsersManagerApp(
     viewModel: DesktopViewModel
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var editingProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
     val metrics = LocalShellWindowMetrics.current
 
     Column(modifier = Modifier.fillMaxSize().padding(if (metrics.isCompact) 10.dp else 14.dp)) {
@@ -284,6 +291,9 @@ fun UsersManagerApp(
                             }
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { editingProfile = profile }, modifier = Modifier.testTag("edit_user_${profile.username}")) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Modifier le nom affiché")
+                            }
                             if (isCurrent) {
                                 ShellBadge(text = "Actif", color = MaterialTheme.colorScheme.primary)
                             } else {
@@ -305,6 +315,17 @@ fun UsersManagerApp(
         }
     }
 
+    editingProfile?.let { profile ->
+        EditFullNameDialog(
+            profile = profile,
+            onDismiss = { editingProfile = null },
+            onSave = {
+                viewModel.renameFullName(profile.id, it)
+                editingProfile = null
+            }
+        )
+    }
+
     if (showCreateDialog) {
         var username by remember { mutableStateOf("") }
         var fullName by remember { mutableStateOf("") }
@@ -313,15 +334,28 @@ fun UsersManagerApp(
         var showPassword by remember { mutableStateOf(false) }
         var showConfirmPassword by remember { mutableStateOf(false) }
         val passwordsMismatch = confirmPassword.isNotEmpty() && confirmPassword != password
-        val canCreate = username.isNotBlank() && password == confirmPassword
+        val usernameProblem = ShellIdentity.validateUsername(username, uiState.profiles.map { it.username })
+        val canCreate = usernameProblem == null && password == confirmPassword
 
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             title = { Text("Nouveau compte ShellDesk") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Nom complet") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Identifiant Linux (ex: dev)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    OutlinedTextField(
+                        value = fullName,
+                        onValueChange = { fullName = it.take(ShellIdentity.MAX_FULL_NAME_LENGTH) },
+                        label = { Text("Nom affiché") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    SystemUsernameField(
+                        username = username,
+                        onUsernameChange = { username = it },
+                        error = if (username.isEmpty()) null else usernameProblem,
+                        readOnly = false,
+                        testTag = "new_user_username"
+                    )
                     PasswordField(
                         value = password,
                         onValueChange = { password = it },
@@ -360,6 +394,43 @@ fun UsersManagerApp(
             dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("Annuler") } }
         )
     }
+}
+
+@Composable
+private fun EditFullNameDialog(
+    profile: UserProfileEntity,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var fullName by remember(profile.id) { mutableStateOf(profile.fullName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Modifier le compte") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it.take(ShellIdentity.MAX_FULL_NAME_LENGTH) },
+                    label = { Text("Nom affiché") },
+                    isError = fullName.isBlank(),
+                    supportingText = { Text(if (fullName.isBlank()) "Le nom affiché ne peut pas être vide" else "Modifiable à tout moment") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_fullname_input")
+                )
+                SystemUsernameField(
+                    username = profile.username,
+                    onUsernameChange = {},
+                    error = null,
+                    readOnly = true,
+                    testTag = "edit_username_readonly"
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(fullName) }, enabled = fullName.isNotBlank()) { Text("Enregistrer") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } }
+    )
 }
 
 @Composable

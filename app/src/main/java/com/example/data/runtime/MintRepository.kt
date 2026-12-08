@@ -57,25 +57,8 @@ class MintRepository(
     val remoteHosts: Flow<List<RemoteHostEntity>> = remoteHostDao.observeHosts()
 
     suspend fun initializeIfNeeded() {
-        if (userDao.getAllOnce().isEmpty()) {
-            userDao.insertProfile(
-                UserProfileEntity(
-                    username = "mint",
-                    fullName = "Utilisateur ShellDesk",
-                    role = "Administrateur",
-                    password = "",
-                    avatarIndex = 0,
-                    darkTheme = true,
-                    accentId = "mint_green",
-                    wallpaperId = "mint_silk",
-                    panelPosition = "bottom",
-                    pinnedAppsCsv = "TERMINAL,FILES,CODE_IDE,REMOTE_DESKTOP,OLLAMA_CODEX,BROWSER,SOFTWARE,SETTINGS",
-                    showVirtualKeys = true,
-                    uiScale = 1.0f,
-                    isActive = true
-                )
-            )
-        } else if (userDao.getActiveProfileOnce() == null) {
+        // No profile is created here: the first-run wizard asks for the username first.
+        if (userDao.getAllOnce().isNotEmpty() && userDao.getActiveProfileOnce() == null) {
             val first = userDao.getAllOnce().first()
             userDao.setActiveProfile(first.id)
         }
@@ -90,8 +73,53 @@ class MintRepository(
 
         localModelDao.insertAllIgnore(MintDatabase.defaultLocalModels)
 
-        val activeUser = userDao.getActiveProfileOnce()?.username ?: "mint"
-        rootfs.ensureDebianBaseInitialized(activeUser)
+        val activeUser = userDao.getActiveProfileOnce()?.username
+        if (activeUser != null) rootfs.ensureDebianBaseInitialized(activeUser) else rootfs.ensureSystemBaseInitialized()
+    }
+
+    suspend fun hasProfiles(): Boolean = userDao.getAllOnce().isNotEmpty()
+
+    /** Creates the very first profile (and only then its home directory) from the first-run wizard. */
+    suspend fun createInitialProfile(
+        username: String,
+        fullName: String,
+        darkTheme: Boolean,
+        accentId: String,
+        wallpaperId: String,
+        panelPosition: String,
+        uiScale: Float
+    ): Result<UserProfileEntity> {
+        if (userDao.getAllOnce().isNotEmpty()) {
+            return Result.failure(IllegalStateException("Un profil existe déjà"))
+        }
+        ShellIdentity.validateUsername(username)?.let {
+            return Result.failure(IllegalArgumentException(it.messageFr))
+        }
+        val entity = UserProfileEntity(
+            username = username,
+            fullName = fullName.trim().take(ShellIdentity.MAX_FULL_NAME_LENGTH).ifEmpty { "Utilisateur ShellDesk" },
+            darkTheme = darkTheme,
+            accentId = accentId,
+            wallpaperId = wallpaperId,
+            panelPosition = panelPosition,
+            uiScale = uiScale,
+            isActive = true
+        )
+        val id = userDao.insertProfile(entity).toInt()
+        rootfs.ensureUserHomeInitialized(username)
+        return Result.success(entity.copy(id = id))
+    }
+
+    suspend fun updateFullName(profileId: Int, fullName: String): Result<Unit> {
+        val clean = fullName.trim()
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Le nom affiché ne peut pas être vide"))
+        if (clean.length > ShellIdentity.MAX_FULL_NAME_LENGTH) {
+            return Result.failure(IllegalArgumentException("${ShellIdentity.MAX_FULL_NAME_LENGTH} caractères maximum"))
+        }
+        val target = userDao.getAllOnce().firstOrNull { it.id == profileId }
+            ?: return Result.failure(IllegalArgumentException("Profil introuvable"))
+        userDao.updateProfile(target.copy(fullName = clean))
+        return Result.success(Unit)
     }
 
     fun observeCatalogFiltered(
@@ -169,21 +197,20 @@ class MintRepository(
         password: String,
         avatarIndex: Int
     ): Result<UserProfileEntity> {
-        val clean = DebianRootfsRepository.sanitizeUsername(username)
         val existing = userDao.getAllOnce()
-        if (existing.any { it.username == clean }) {
-            return Result.failure(IllegalArgumentException("L'utilisateur '$clean' existe déjà"))
+        ShellIdentity.validateUsername(username, existing.map { it.username })?.let {
+            return Result.failure(IllegalArgumentException(it.messageFr))
         }
         val entity = UserProfileEntity(
-            username = clean,
-            fullName = fullName.trim().ifEmpty { clean.replaceFirstChar { it.uppercase() } },
+            username = username,
+            fullName = fullName.trim().take(ShellIdentity.MAX_FULL_NAME_LENGTH).ifEmpty { username.replaceFirstChar { it.uppercase() } },
             role = role,
             password = password,
             avatarIndex = avatarIndex,
             isActive = false
         )
         val id = userDao.insertProfile(entity).toInt()
-        rootfs.ensureUserHomeInitialized(clean)
+        rootfs.ensureUserHomeInitialized(username)
         return Result.success(entity.copy(id = id))
     }
 

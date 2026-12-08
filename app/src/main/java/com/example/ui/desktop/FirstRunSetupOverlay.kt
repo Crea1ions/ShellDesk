@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import com.example.model.MintAccent
 import com.example.model.PanelPosition
 import com.example.model.WallpaperPreset
+import com.example.data.runtime.ShellIdentity
+import com.example.ui.components.SystemUsernameField
 import com.example.ui.viewmodel.DesktopUiState
 
 @Composable
@@ -76,6 +78,7 @@ fun FirstRunSetupOverlay(
     uiState: DesktopUiState,
     onPreviewTheme: (darkTheme: Boolean, accent: MintAccent, wallpaper: WallpaperPreset, uiScale: Float) -> Unit,
     onFinishSetup: (
+        username: String,
         fullName: String,
         darkTheme: Boolean,
         accent: MintAccent,
@@ -88,6 +91,13 @@ fun FirstRunSetupOverlay(
 ) {
     var step by remember { mutableIntStateOf(0) }
     var fullName by remember(uiState.activeProfile.id) { mutableStateOf(uiState.activeProfile.fullName) }
+    // Editable only while no profile exists; read-only when the wizard is reopened afterwards.
+    val usernameEditable = uiState.needsProfileSetup
+    var username by remember(usernameEditable) {
+        mutableStateOf(if (usernameEditable) "" else uiState.activeProfile.username)
+    }
+    var usernameTouched by remember { mutableStateOf(false) }
+    val usernameProblem = if (usernameEditable) ShellIdentity.validateUsername(username) else null
     var darkTheme by remember(uiState.activeProfile.id) { mutableStateOf(uiState.activeProfile.darkTheme) }
     var selectedAccent by remember(uiState.activeProfile.id) {
         mutableStateOf(MintAccent.entries.firstOrNull { it.id == uiState.activeProfile.accentId } ?: MintAccent.MINT_GREEN)
@@ -209,8 +219,14 @@ fun FirstRunSetupOverlay(
                     when (currentStep) {
                         0 -> SetupWelcomeAndProfileStep(
                             fullName = fullName,
-                            username = uiState.activeProfile.username,
-                            onNameChange = { fullName = it }
+                            username = username,
+                            usernameEditable = usernameEditable,
+                            usernameError = if (usernameTouched || username.isNotEmpty()) usernameProblem else null,
+                            onNameChange = { fullName = it.take(ShellIdentity.MAX_FULL_NAME_LENGTH) },
+                            onUsernameChange = {
+                                usernameTouched = true
+                                username = it
+                            }
                         )
                         1 -> SetupAppearanceStep(
                             darkTheme = darkTheme,
@@ -242,6 +258,7 @@ fun FirstRunSetupOverlay(
                         )
                         else -> SetupReadySummaryStep(
                             fullName = fullName.ifBlank { uiState.activeProfile.fullName },
+                            username = username,
                             darkTheme = darkTheme,
                             accent = selectedAccent,
                             wallpaper = selectedWallpaper,
@@ -276,7 +293,11 @@ fun FirstRunSetupOverlay(
 
                     if (step < 3) {
                         Button(
-                            onClick = { step += 1 },
+                            onClick = {
+                                usernameTouched = true
+                                step += 1
+                            },
+                            enabled = step != 0 || usernameProblem == null,
                             modifier = Modifier.height(48.dp).testTag("setup_next_button")
                         ) {
                             Text("Continuer")
@@ -287,6 +308,7 @@ fun FirstRunSetupOverlay(
                         Button(
                             onClick = {
                                 onFinishSetup(
+                                    username,
                                     fullName,
                                     darkTheme,
                                     selectedAccent,
@@ -296,6 +318,7 @@ fun FirstRunSetupOverlay(
                                     uiScale
                                 )
                             },
+                            enabled = usernameProblem == null,
                             modifier = Modifier.height(48.dp).testTag("setup_finish_button")
                         ) {
                             Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -313,7 +336,10 @@ fun FirstRunSetupOverlay(
 private fun SetupWelcomeAndProfileStep(
     fullName: String,
     username: String,
-    onNameChange: (String) -> Unit
+    usernameEditable: Boolean,
+    usernameError: ShellIdentity.UsernameError?,
+    onNameChange: (String) -> Unit,
+    onUsernameChange: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -329,14 +355,22 @@ private fun SetupWelcomeAndProfileStep(
         OutlinedTextField(
             value = fullName,
             onValueChange = onNameChange,
-            label = { Text("Nom affiché dans la session") },
+            label = { Text("Nom affiché") },
             leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-            supportingText = { Text("Identifiant système : @$username") },
+            supportingText = { Text("Libre et modifiable à tout moment") },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("setup_fullname_input")
+        )
+
+        SystemUsernameField(
+            username = username,
+            onUsernameChange = onUsernameChange,
+            error = usernameError,
+            readOnly = !usernameEditable,
+            testTag = "setup_username_input"
         )
 
         SetupFeatureRow(
@@ -504,6 +538,7 @@ private fun SetupWorkspaceStep(
 @Composable
 private fun SetupReadySummaryStep(
     fullName: String,
+    username: String,
     darkTheme: Boolean,
     accent: MintAccent,
     wallpaper: WallpaperPreset,
@@ -529,6 +564,7 @@ private fun SetupReadySummaryStep(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SummaryLine("Session", fullName)
+                SummaryLine("Identifiant", ShellIdentity.promptLabel(username))
                 SummaryLine("Thème", if (darkTheme) "Sombre (${accent.labelFr})" else "Clair (${accent.labelFr})")
                 SummaryLine("Fond d'écran", wallpaper.labelFr)
                 SummaryLine("Barre latérale", "Fixe (bureaux 1–4, onglets, lanceur & Menu)")

@@ -106,7 +106,7 @@ class RealAptEngine(
                 _syncStatus.value = _syncStatus.value.copy(progressLabel = label)
                 onLog("Réception :${idx + 1} ${target.url}")
 
-                val req = Request.Builder().url(target.url).header("User-Agent", "MintMobile-APT/1.0").build()
+                val req = Request.Builder().url(target.url).header("User-Agent", "ShellDesk-APT/1.0").build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         val errMsg = "HTTP ${resp.code} ${resp.message} sur ${target.url}"
@@ -232,7 +232,7 @@ class RealAptEngine(
         val localDeb = File(archivesDir, pkg.filename.substringAfterLast('/'))
 
         onLog("Réception de:$debUrl [${formatBytes(pkg.downloadSizeBytes)}]")
-        val req = Request.Builder().url(debUrl).header("User-Agent", "MintMobile-APT/1.0").build()
+        val req = Request.Builder().url(debUrl).header("User-Agent", "ShellDesk-APT/1.0").build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
                 return@withContext Result.failure(IllegalStateException("E: Erreur HTTP ${resp.code} lors du téléchargement de $debUrl"))

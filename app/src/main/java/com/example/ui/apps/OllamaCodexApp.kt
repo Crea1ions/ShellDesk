@@ -411,7 +411,7 @@ fun OllamaCodexApp(
                         OutlinedTextField(
                             value = codexContextPath,
                             onValueChange = { codexContextPath = it },
-                            label = { Text("Fichier contexte optionnel (ex: ~/Projets/demo-mint/main.py)") },
+                            label = { Text("Fichier contexte optionnel (ex: ~/Projets/demo/main.py)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )

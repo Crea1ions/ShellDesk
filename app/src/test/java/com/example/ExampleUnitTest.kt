@@ -11,6 +11,8 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import com.example.data.runtime.ShellIdentity.UsernameError
+import com.example.model.FileOpenTarget
 import org.junit.Test
 import java.io.ByteArrayInputStream
 
@@ -20,6 +22,36 @@ class ExampleUnitTest {
     fun `username sanitization preserves safe linux identifier`() {
         assertEquals("mint", DebianRootfsRepository.sanitizeUsername(""))
         assertEquals("alex_dev-1", DebianRootfsRepository.sanitizeUsername("Alex_Dev-1!@#"))
+    }
+
+    @Test
+    fun `username validation refuses instead of rewriting and builds one shared prompt`() {
+        val v = com.example.data.runtime.ShellIdentity::validateUsername
+        assertEquals(null, v("mint", emptyList()))
+        assertEquals(null, v("dev_user-2", emptyList()))
+        assertEquals(UsernameError.EMPTY, v("", emptyList()))
+        assertEquals(UsernameError.INVALID_START, v("1abc", emptyList()))
+        assertEquals(UsernameError.INVALID_START, v("Alice", emptyList()))
+        assertEquals(UsernameError.INVALID_CHARS, v("dev user", emptyList()))
+        assertEquals(UsernameError.INVALID_CHARS, v("aliCe", emptyList()))
+        assertEquals(UsernameError.TOO_LONG, v("a".repeat(33), emptyList()))
+        assertEquals(UsernameError.RESERVED, v("root", emptyList()))
+        assertEquals(UsernameError.TAKEN, v("mint", listOf("mint")))
+        assertEquals("shelldesk@alice:~$ ", com.example.data.runtime.ShellIdentity.prompt("alice", "~"))
+        assertEquals("alice@shelldesk.local", com.example.data.runtime.ShellIdentity.gitEmail("alice"))
+    }
+
+    @Test
+    fun `file open resolver sends text and code files to the text editor and only special types elsewhere`() {
+        val r = com.example.model.FileOpenResolver::resolve
+        assertEquals(FileOpenTarget.DIRECTORY, r("Projets", true))
+        assertEquals(FileOpenTarget.TEXT_EDITOR, r("notes.txt", false))
+        assertEquals(FileOpenTarget.TEXT_EDITOR, r("README.md", false))
+        assertEquals(FileOpenTarget.TEXT_EDITOR, r("main.kt", false))
+        assertEquals(FileOpenTarget.TEXT_EDITOR, r("Makefile", false))
+        assertEquals(FileOpenTarget.IMAGE, r("Photo.JPG", false))
+        assertEquals(FileOpenTarget.ZIP_ARCHIVE, r("a.ZIP", false))
+        assertEquals(FileOpenTarget.DEB_PACKAGE, r("tool_1.0_arm64.deb", false))
     }
 
     @Test

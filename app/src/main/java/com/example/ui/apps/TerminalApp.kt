@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.runtime.ShellIdentity
 import com.example.model.DesktopWindow
 import com.example.model.TerminalLineType
 import com.example.ui.theme.MintMonoFontFamily
@@ -349,7 +350,7 @@ fun TerminalApp(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (termState.isBusy) "stdin> " else "${uiState.activeProfile.username}@mint:$shortCwd$ ",
+                    text = if (termState.isBusy) "stdin> " else ShellIdentity.prompt(uiState.activeProfile.username, shortCwd),
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,

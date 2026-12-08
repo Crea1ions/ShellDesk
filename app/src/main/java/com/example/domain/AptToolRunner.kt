@@ -1,6 +1,7 @@
 package com.example.domain
 
 import android.os.Build
+import com.example.data.runtime.ShellIdentity
 import com.example.data.runtime.DebianRootfsRepository
 import com.example.data.runtime.MintRepository
 import com.example.data.runtime.RealAptEngine
@@ -875,7 +876,7 @@ class AptToolRunner(private val repository: MintRepository) {
 
     private fun runHostname(): ToolExecutionResult {
         val f = File(repository.rootfs.physicalRootPath, "etc/hostname")
-        val name = if (f.exists()) f.readText().trim().ifEmpty { "mint-mobile" } else "mint-mobile"
+        val name = if (f.exists()) f.readText().trim().ifEmpty { ShellIdentity.PROMPT_HOST } else ShellIdentity.PROMPT_HOST
         return ToolExecutionResult(0, "$name\n")
     }
 

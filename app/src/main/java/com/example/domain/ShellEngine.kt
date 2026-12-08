@@ -4,6 +4,8 @@ import com.example.data.db.StackConfigEntity
 import com.example.data.runtime.DebianRootfsRepository
 import com.example.data.runtime.MintRepository
 import com.example.data.runtime.RealAptEngine
+import com.example.data.runtime.ShellIdentity
+import com.example.model.FileOpenResolver
 import com.example.model.MintAppId
 import com.example.model.TerminalLine
 import com.example.model.TerminalLineType
@@ -53,7 +55,7 @@ class ShellEngine(private val repository: MintRepository) {
     private var stderrJob: Job? = null
     private var activeToolJob: Job? = null
 
-    private var activeUsername: String = "mint"
+    private var activeUsername: String = ShellIdentity.DEFAULT_USERNAME
     private var activeStackConfig: StackConfigEntity = StackConfigEntity()
     private var callbacks: ShellSessionCallbacks? = null
 
@@ -97,7 +99,8 @@ class ShellEngine(private val repository: MintRepository) {
             activeToolJob?.cancel()
             activeToolJob = null
             destroyShellProcessLocked()
-            val homeDir = File(repository.rootfs.physicalRootPath, "home/${sanitizeUser(activeUsername)}").apply { mkdirs() }
+            // Do not create the home here: with a not-yet-created profile this would resurrect the default user's directory.
+            val homeDir = File(repository.rootfs.physicalRootPath, "home/${sanitizeUser(activeUsername)}")
             _isSessionActive.value = false
             _isCommandRunning.value = false
             _lastExitCode.value = 0
@@ -145,8 +148,8 @@ class ShellEngine(private val repository: MintRepository) {
         return mapOf(
             "HOME" to homeDir.absolutePath,
             "MINT_ROOT" to mintRoot,
-            "USER" to activeUsername,
-            "LOGNAME" to activeUsername,
+            "USER" to sanitizeUser(activeUsername),
+            "LOGNAME" to sanitizeUser(activeUsername),
             "SHELL" to "/system/bin/sh",
             "TERM" to "xterm-256color",
             "LANG" to "fr_FR.UTF-8",
@@ -249,7 +252,7 @@ class ShellEngine(private val repository: MintRepository) {
 
         val trimmed = rawInput.trim()
         val shortPath = formatPromptPath(_currentCwd.value, activeUsername)
-        emitLine("${activeUsername}@mint-mobile:$shortPath$ $rawInput", TerminalLineType.PROMPT)
+        emitLine(ShellIdentity.prompt(activeUsername, shortPath) + rawInput, TerminalLineType.PROMPT)
         if (trimmed.isEmpty()) return@withContext
 
         if (trimmed == "clear") {
@@ -280,9 +283,13 @@ class ShellEngine(private val repository: MintRepository) {
                 emitLine("Ouverture de Fichiers : $virtualTarget", TerminalLineType.INFO)
                 return@withContext
             }
-            "xed", "editeur" -> {
+            in FileOpenResolver.TEXT_EDIT_COMMANDS -> {
                 val arg = withoutSudo.removePrefix(firstWord).trim().ifEmpty { null }
                 val target = arg?.let { resolveInCwd(it) }
+                if (target != null && target.isDirectory) {
+                    emitLine("$firstWord: ${target.name}: est un dossier", TerminalLineType.ERROR)
+                    return@withContext
+                }
                 if (target != null && !target.exists()) {
                     target.parentFile?.mkdirs()
                     target.createNewFile()
@@ -306,7 +313,7 @@ class ShellEngine(private val repository: MintRepository) {
             "code", "vscode" -> {
                 val arg = withoutSudo.removePrefix(firstWord).trim().ifEmpty { null }
                 val target = arg?.let { resolveInCwd(it) }
-                val virtual = target?.let { toVirtualIfInsideRoot(it) } ?: "/home/$activeUsername/Projets/demo-mint"
+                val virtual = target?.let { toVirtualIfInsideRoot(it) } ?: "/home/${sanitizeUser(activeUsername)}/Projets/demo"
                 callbacks?.onOpenApp(MintAppId.CODE_IDE, virtual)
                 emitLine("Ouverture de l'éditeur de code : $virtual", TerminalLineType.INFO)
                 return@withContext

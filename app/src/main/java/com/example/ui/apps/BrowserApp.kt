@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.runtime.ShellIdentity
 import com.example.ui.components.ShellIconButton
 import com.example.ui.components.ShellToolbarAction
 import com.example.ui.components.ShellWindowToolbar
@@ -235,14 +236,13 @@ fun BrowserApp(
           </div>
 
           <div class="shortcuts">
-            <a class="tile" href="https://linuxmint.com">Linux Mint<span>Site officiel</span></a>
             <a class="tile" href="https://www.debian.org">Debian ARM64<span>Documentation</span></a>
             <a class="tile" href="https://github.com">GitHub<span>Dépôts Git</span></a>
             <a class="tile" href="https://flathub.org">Flathub<span>Applications</span></a>
           </div>
 
           <div class="status">
-            Session : ${uiState.activeProfile.username}@mint-mobile • Réseau : ${uiState.networkStatus.transportFr}
+            Session : ${ShellIdentity.promptLabel(uiState.activeProfile.username)} • Réseau : ${uiState.networkStatus.transportFr}
           </div>
 
           <script>
@@ -380,7 +380,6 @@ fun BrowserApp(
             listOf(
                 "Page de recherche" to "about:home",
                 "DuckDuckGo" to "https://duckduckgo.com",
-                "Linux Mint" to "https://linuxmint.com",
                 "Debian" to "https://www.debian.org",
                 "GitHub" to "https://github.com"
             ).forEach { (title, url) ->

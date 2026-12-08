@@ -24,7 +24,13 @@ class DebianRootfsRepository(context: Context) {
 
     val physicalRootPath: String get() = rootDir.absolutePath
 
-    suspend fun ensureDebianBaseInitialized(username: String) = withContext(Dispatchers.IO) {
+    suspend fun ensureDebianBaseInitialized(username: String) {
+        ensureSystemBaseInitialized()
+        ensureUserHomeInitialized(username)
+    }
+
+    /** Creates the shared system tree only; no user home exists until a profile is created. */
+    suspend fun ensureSystemBaseInitialized() = withContext(Dispatchers.IO) {
         val systemDirs = listOf(
             "bin", "etc", "etc/apt", "etc/xdg", "home", "tmp", "usr", "usr/bin", "usr/local/bin",
             "usr/share", "var", "var/lib", "var/lib/apt/lists", "var/lib/dpkg/info",
@@ -44,7 +50,7 @@ class DebianRootfsRepository(context: Context) {
             ARCHITECTURE="arm64"
             """.trimIndent()
         )
-        writeIfMissing("etc/hostname", "mint-mobile\n")
+        writeIfMissing("etc/hostname", "${ShellIdentity.PROMPT_HOST}\n")
         writeIfMissing(
             "etc/apt/sources.list",
             """
@@ -54,8 +60,6 @@ class DebianRootfsRepository(context: Context) {
             """.trimIndent()
         )
         writeIfMissing("var/lib/dpkg/status", "")
-
-        ensureUserHomeInitialized(username)
     }
 
     suspend fun ensureUserHomeInitialized(username: String) = withContext(Dispatchers.IO) {
@@ -70,7 +74,7 @@ class DebianRootfsRepository(context: Context) {
             "$homeRel/Musique",
             "$homeRel/Scripts",
             "$homeRel/Projets",
-            "$homeRel/Projets/demo-mint",
+            "$homeRel/Projets/demo",
             "$homeRel/.config"
         )
         userDirs.forEach { File(rootDir, it).mkdirs() }
@@ -113,9 +117,9 @@ class DebianRootfsRepository(context: Context) {
         File(rootDir, "$homeRel/Scripts/sysinfo.sh").setExecutable(true, false)
 
         writeIfMissing(
-            "$homeRel/Projets/demo-mint/README.md",
+            "$homeRel/Projets/demo/README.md",
             """
-            # Demo Mint ARM64
+            # Démo ShellDesk
 
             Espace de travail prêt pour l'**Éditeur de code**, `git`, `rg`, `diff` et `llm`.
 
@@ -127,16 +131,16 @@ class DebianRootfsRepository(context: Context) {
             """.trimIndent()
         )
         writeIfMissing(
-            "$homeRel/Projets/demo-mint/main.py",
+            "$homeRel/Projets/demo/main.py",
             """
-            # Exemple de script Python dans ~/Projets/demo-mint
+            # Exemple de script Python dans ~/Projets/demo
             import json
             from datetime import datetime
 
             def collect_status():
                 # TODO: étendre l'inspection réseau ou SQLite
                 return {
-                    "host": "mint-mobile",
+                    "host": "shelldesk",
                     "arch": "aarch64",
                     "timestamp": datetime.utcnow().isoformat()
                 }
@@ -146,7 +150,7 @@ class DebianRootfsRepository(context: Context) {
             """.trimIndent()
         )
         writeIfMissing(
-            "$homeRel/Projets/demo-mint/inspect.sh",
+            "$homeRel/Projets/demo/inspect.sh",
             """
             #!/system/bin/sh
             echo "--- Processus & sockets ---"
@@ -154,7 +158,7 @@ class DebianRootfsRepository(context: Context) {
             ps | head -n 10
             """.trimIndent()
         )
-        File(rootDir, "$homeRel/Projets/demo-mint/inspect.sh").setExecutable(true, false)
+        File(rootDir, "$homeRel/Projets/demo/inspect.sh").setExecutable(true, false)
 
         // Clean up legacy fake text .deb if present
         File(rootDir, "$homeRel/Téléchargements/mint-tools_1.2.0_arm64.deb").takeIf {
@@ -163,7 +167,7 @@ class DebianRootfsRepository(context: Context) {
 
         writeIfMissing(
             "$homeRel/.bashrc",
-            "export PS1='\\u@mint-mobile:\\w\\$ '\nexport EDITOR=xed\n"
+            "export PS1='shelldesk@\\u:\\w\\$ '\n"
         )
         bumpRevision()
     }
@@ -457,7 +461,7 @@ class DebianRootfsRepository(context: Context) {
     companion object {
         fun sanitizeUsername(username: String): String {
             val cleaned = username.lowercase().replace(Regex("[^a-z0-9_-]"), "")
-            return cleaned.ifBlank { "mint" }
+            return cleaned.ifBlank { ShellIdentity.DEFAULT_USERNAME }
         }
     }
 }

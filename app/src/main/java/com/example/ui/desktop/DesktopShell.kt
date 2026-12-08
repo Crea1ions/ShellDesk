@@ -112,7 +112,7 @@ fun MintDesktopRoot(
     }
 
     BackHandler(
-        enabled = uiState.stackConfig.hasCompletedSetup &&
+        enabled = uiState.stackConfig.hasCompletedSetup && !uiState.needsProfileSetup &&
             (uiState.isMenuOpen || uiState.isNotificationCenterOpen || uiState.isVirtualKeyboardVisible ||
                 uiState.activeWindowId != null || viewModel.hasUnsavedEditorChanges())
     ) {
@@ -146,7 +146,7 @@ fun MintDesktopRoot(
         modifier = Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type != KeyEventType.KeyDown || uiState.isLocked || !uiState.stackConfig.hasCompletedSetup) {
+                if (keyEvent.type != KeyEventType.KeyDown || uiState.isLocked || !uiState.stackConfig.hasCompletedSetup || uiState.needsProfileSetup) {
                     return@onPreviewKeyEvent false
                 }
                 val ctrl = keyEvent.isCtrlPressed
@@ -249,10 +249,7 @@ fun MintDesktopRoot(
                     ClassicLinuxDesktopIcons(
                         uiState = uiState,
                         onOpenApp = { viewModel.openApp(it) },
-                        onOpenDesktopNode = { node ->
-                            if (node.isDirectory) viewModel.openApp(MintAppId.FILES, node.virtualPath)
-                            else viewModel.openFileInEditor(node.virtualPath)
-                        },
+                        onOpenDesktopNode = { node -> viewModel.openNode(node) },
                         onRenameDesktopNode = { node, newName ->
                             viewModel.renameFileNode(node.virtualPath, newName)
                         },
@@ -372,7 +369,7 @@ fun MintDesktopRoot(
 
         // 3. First-Run Setup Wizard before entering the desktop on initial launch
         AnimatedVisibility(
-            visible = !uiState.stackConfig.hasCompletedSetup,
+            visible = !uiState.stackConfig.hasCompletedSetup || uiState.needsProfileSetup,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
@@ -386,8 +383,9 @@ fun MintDesktopRoot(
                         uiScale = scale
                     )
                 },
-                onFinishSetup = { name, dark, accent, wp, panelPosition, sidebar, scale ->
+                onFinishSetup = { username, name, dark, accent, wp, panelPosition, sidebar, scale ->
                     viewModel.completeFirstRunSetup(
+                        username = username,
                         fullName = name,
                         darkTheme = dark,
                         accent = accent,
