@@ -6,6 +6,14 @@ import com.example.data.runtime.DebianRootfsRepository
 import com.example.data.runtime.MintRepository
 import com.example.data.runtime.RealAptEngine
 import com.example.data.runtime.ShellIdentity
+import com.example.domain.pty.PtyAvailability
+import com.example.domain.pty.PtyCommandRunner
+import com.example.domain.pty.PtyEnvironment
+import com.example.domain.pty.PtyPreference
+import com.example.domain.pty.PtyUnavailableException
+import com.example.domain.pty.SharedPrefsPtyPreference
+import com.example.domain.pty.TerminalBackendKind
+import com.example.domain.pty.TerminalBackendSelector
 import com.example.model.FileOpenResolver
 import com.example.model.MintAppId
 import com.example.model.TerminalLine
@@ -45,8 +53,11 @@ data class ShellSessionCallbacks(
 class ShellEngine(
     private val repository: MintRepository,
     private val shellPath: String = DEFAULT_SHELL_PATH,
-    private val signaler: ProcessSignaler = ProcessSignaler.DEFAULT
+    private val signaler: ProcessSignaler = ProcessSignaler.DEFAULT,
+    private val ptyPreference: PtyPreference = SharedPrefsPtyPreference(repository.rootfs.appContext),
+    private val ptyAvailability: PtyAvailability = PtyAvailability.shared
 ) {
+    private val backendSelector = TerminalBackendSelector(ptyPreference, ptyAvailability)
 
     private val aptToolRunner = AptToolRunner(repository)
     private val toolRegistry get() = aptToolRunner.toolRegistry
@@ -335,6 +346,10 @@ class ShellEngine(
             callbacks?.onExitTerminal?.invoke()
             return@withContext
         }
+        if (trimmed == "pty" || trimmed.startsWith("pty ")) {
+            handlePtyCommand(trimmed.removePrefix("pty").trim())
+            return@withContext
+        }
 
         // Strip optional leading 'sudo '
         val withoutSudo = if (trimmed.startsWith("sudo ")) trimmed.removePrefix("sudo ").trim() else trimmed
@@ -446,6 +461,85 @@ class ShellEngine(
                 emitLine("sh: ${err.message}", TerminalLineType.ERROR)
             }
         }
+    }
+
+    /**
+     * `pty status | on | off | run <command>`: opt-in handle on the experimental PTY (E2.1). The main terminal stays
+     * in line mode until the emulator view exists (E2.2); `pty run` executes one command under a real PTY and prints
+     * the emulated screen, and falls back to the line mode if the PTY cannot be used.
+     */
+    private suspend fun handlePtyCommand(arg: String) {
+        val sub = arg.substringBefore(' ').lowercase()
+        val rest = arg.substringAfter(' ', "").trim()
+        when (sub) {
+            "", "status" -> emitPtyStatus()
+            "on" -> { ptyPreference.experimentalEnabled = true; emitPtyStatus() }
+            "off" -> { ptyPreference.experimentalEnabled = false; emitPtyStatus() }
+            "run" -> if (rest.isEmpty()) {
+                emitLine("Usage : pty run <commande>", TerminalLineType.ERROR)
+                _lastExitCode.value = 2
+            } else {
+                runPtyCommand(rest)
+            }
+            else -> {
+                emitLine("Usage : pty [status | on | off | run <commande>]", TerminalLineType.ERROR)
+                _lastExitCode.value = 2
+            }
+        }
+    }
+
+    private fun emitPtyStatus() {
+        val decision = backendSelector.decide()
+        emitLine("PTY expérimental : ${if (ptyPreference.experimentalEnabled) "activé" else "désactivé"}", TerminalLineType.INFO)
+        emitLine("Mode utilisable : ${decision.kind.name.lowercase()} — ${decision.reason}", TerminalLineType.INFO)
+        emitLine("Le terminal principal reste en mode ligne ; « pty run <commande> » exécute une commande sous PTY.", TerminalLineType.INFO)
+    }
+
+    private suspend fun runPtyCommand(command: String) {
+        val decision = backendSelector.decide()
+        if (decision.kind != TerminalBackendKind.PTY) {
+            if (!ptyPreference.experimentalEnabled) {
+                emitLine("pty : ${decision.reason}. Tapez « pty on » pour l'activer.", TerminalLineType.ERROR)
+                _lastExitCode.value = 1
+            } else {
+                emitLine(decision.reason, TerminalLineType.INFO)
+                submitInput(command)
+            }
+            return
+        }
+        var fallbackToLineMode = false
+        val job = scope.launch {
+            _isCommandRunning.value = true
+            try {
+                val cwd = File(_currentCwd.value).takeIf { it.isDirectory }?.absolutePath ?: repository.rootfs.physicalRootPath
+                val result = PtyCommandRunner.run(
+                    command = command,
+                    shellPath = shellPath,
+                    cwd = cwd,
+                    env = PtyEnvironment.build(buildEnvironmentMap(), activeUsername)
+                )
+                result.output.forEach { emitLine(it, TerminalLineType.OUTPUT) }
+                if (result.timedOut) {
+                    emitLine("pty : délai dépassé (commande interrompue)", TerminalLineType.ERROR)
+                    _lastExitCode.value = 124
+                } else {
+                    _lastExitCode.value = result.exitCode ?: 0
+                }
+            } catch (e: PtyUnavailableException) {
+                ptyAvailability.markFailed(e.message ?: "échec au démarrage")
+                emitLine("${e.message} — repli sur le mode ligne", TerminalLineType.INFO)
+                fallbackToLineMode = true
+            } catch (_: CancellationException) {
+                _lastExitCode.value = 130
+            } finally {
+                _isCommandRunning.value = false
+                activeToolJob = null
+            }
+        }
+        activeToolJob = job
+        job.join()
+        // Re-run outside the job so its cleanup cannot clear the state of the line-mode command.
+        if (fallbackToLineMode) submitInput(command)
     }
 
     private fun shouldInterceptCommandOrPipeline(command: String): Boolean {

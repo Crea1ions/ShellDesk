@@ -101,7 +101,7 @@ class ToolRegistry(
             listOf("usr/local/bin", "usr/bin", "bin", "usr/sbin", "sbin").map { "$root/$it" }
 
         val APT_COMMANDS = setOf("apt", "apt-get", "apt-cache", "dpkg")
-        val TERMINAL_BUILTINS = setOf("clear", "exit", "logout")
+        val TERMINAL_BUILTINS = setOf("clear", "exit", "logout", "pty")
 
         val FILES_COMMANDS = setOf("nemo", "fichiers")
         val BROWSER_COMMANDS = setOf("firefox", "chromium", "browser", "navigateur")

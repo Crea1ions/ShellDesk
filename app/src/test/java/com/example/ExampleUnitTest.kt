@@ -186,6 +186,82 @@ class ExampleUnitTest {
         assertEquals(null, com.example.domain.ElfInspector.parse(ByteArray(32)))
     }
 
+    private class FakePtyPreference(override var experimentalEnabled: Boolean = false) : com.example.domain.pty.PtyPreference
+
+    @Test
+    fun `pty availability is probed once, cached, and can be marked failed`() {
+        var calls = 0
+        val ok = com.example.domain.pty.PtyAvailability { calls++ }
+        assertEquals(com.example.domain.pty.PtyStatus.Available, ok.status())
+        assertEquals(com.example.domain.pty.PtyStatus.Available, ok.status())
+        assertEquals(1, calls)
+        ok.markFailed("spawn refused")
+        assertEquals(com.example.domain.pty.PtyStatus.Unavailable("spawn refused"), ok.status())
+
+        val missing = com.example.domain.pty.PtyAvailability {
+            throw ExceptionInInitializerError(UnsatisfiedLinkError("dlopen failed: library \"libtermux.so\" not found"))
+        }
+        val status = missing.status() as com.example.domain.pty.PtyStatus.Unavailable
+        assertTrue(status.reason, status.reason.startsWith("UnsatisfiedLinkError: dlopen failed"))
+    }
+
+    @Test
+    fun `terminal backend falls back to line mode unless the pty is enabled and available`() {
+        val pref = FakePtyPreference(false)
+        var available = true
+        val selector = com.example.domain.pty.TerminalBackendSelector(
+            pref,
+            com.example.domain.pty.PtyAvailability { if (!available) throw UnsatisfiedLinkError("no lib") }
+        )
+        val line = com.example.domain.pty.TerminalBackendKind.LINE
+        val pty = com.example.domain.pty.TerminalBackendKind.PTY
+
+        assertEquals(line, selector.decide().kind) // default: off
+        pref.experimentalEnabled = true
+        assertEquals(pty, selector.decide().kind)
+
+        available = false
+        val unavailable = com.example.domain.pty.TerminalBackendSelector(
+            pref,
+            com.example.domain.pty.PtyAvailability { throw UnsatisfiedLinkError("no lib") }
+        ).decide()
+        assertEquals(line, unavailable.kind)
+        assertTrue(unavailable.reason.contains("repli sur le mode ligne"))
+    }
+
+    @Test
+    fun `pty command runner wraps commands and parses the completion marker`() {
+        val runner = com.example.domain.pty.PtyCommandRunner
+        val script = runner.wrap("echo hi")
+        assertTrue(script.startsWith("echo hi\n"))
+        assertTrue(script.contains(runner.MARKER))
+
+        assertEquals(null, runner.parse("hello\nwor"))
+        assertEquals(null, runner.parse("${runner.MARKER}x"))
+        val done = runner.parse("hello\nworld\n\n${runner.MARKER}3\n[Process completed (code 3) - press Enter]")!!
+        assertEquals(listOf("hello", "world"), done.output)
+        assertEquals(3, done.exitCode)
+        assertFalse(done.timedOut)
+
+        val noOutput = runner.parse("\n${runner.MARKER}0")!!
+        assertEquals(emptyList<String>(), noOutput.output)
+        assertEquals(0, noOutput.exitCode)
+
+        val exited = runner.parseWithoutMarker("bye\n[Process completed (code 7) - press Enter]", 7, timedOut = false)
+        assertEquals(listOf("bye"), exited.output)
+        assertEquals(7, exited.exitCode)
+        assertTrue(runner.parseWithoutMarker("partial", null, timedOut = true).timedOut)
+    }
+
+    @Test
+    fun `pty environment adds terminal variables and the shelldesk prompt`() {
+        val env = com.example.domain.pty.PtyEnvironment.build(mapOf("HOME" to "/h", "TERM" to "dumb"), "alice")
+        assertEquals("/h", env["HOME"])
+        assertEquals("xterm-256color", env["TERM"])
+        assertEquals("truecolor", env["COLORTERM"])
+        assertEquals("shelldesk@alice:\\w\\$ ", env["PS1"])
+    }
+
     @Test
     fun `runtime driver describes V1 stack accurately`() {
         val driver = LocalDebianRuntimeDriver(

@@ -19,6 +19,13 @@ android {
     versionCode = 1
     versionName = "1.0"
 
+    externalNativeBuild {
+      cmake {
+        // Only the PTY library is restricted to these ABIs; other native libraries keep theirs.
+        abiFilters += listOf("arm64-v8a", "x86_64")
+      }
+    }
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -59,6 +66,13 @@ android {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
   }
+  ndkVersion = "28.2.13676358"
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/CMakeLists.txt")
+      version = "3.22.1"
+    }
+  }
   buildFeatures {
     compose = true
     buildConfig = true
@@ -77,6 +91,12 @@ android {
         "META-INF/INDEX.LIST",
         "plugin.properties"
       )
+    }
+    jniLibs {
+      // The terminal-emulator AAR ships a 4 KB-aligned libtermux.so; ours (16 KB) must win.
+      pickFirsts += listOf("**/arm64-v8a/libtermux.so", "**/x86_64/libtermux.so")
+      // 32-bit ABIs are not supported by the PTY: do not ship the prebuilt AAR binaries; the terminal falls back to line mode.
+      excludes += listOf("**/armeabi-v7a/libtermux.so", "**/x86/libtermux.so")
     }
   }
 }
@@ -139,6 +159,7 @@ dependencies {
   implementation(libs.eclipse.jgit)
   implementation(libs.mwiede.jsch)
   implementation(libs.llama.android)
+  implementation(libs.termux.terminal.emulator)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.play.services.location)

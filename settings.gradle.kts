@@ -19,6 +19,10 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
+    // Termux terminal-emulator only (pinned tag); nothing else may be resolved from JitPack.
+    maven("https://jitpack.io") {
+      content { includeGroup("com.github.termux.termux-app") }
+    }
   }
 }
 

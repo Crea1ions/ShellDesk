@@ -46,6 +46,7 @@ zstdJni = "1.5.6-6"
 jgit = "6.10.0.202406032230-r"
 jsch = "2.28.9"
 llamaAndroid = "0.1.1"
+termuxTerminal = "v0.118.3"
 
 
 [libraries]
@@ -106,6 +107,7 @@ zstd-jni = { group = "com.github.luben", name = "zstd-jni", version.ref = "zstdJ
 eclipse-jgit = { group = "org.eclipse.jgit", name = "org.eclipse.jgit", version.ref = "jgit" }
 mwiede-jsch = { group = "com.github.mwiede", name = "jsch", version.ref = "jsch" }
 llama-android = { group = "dev.ffmpegkit-maintained", name = "llama-android", version.ref = "llamaAndroid" }
+termux-terminal-emulator = { group = "com.github.termux.termux-app", name = "terminal-emulator", version.ref = "termuxTerminal" }
 
 
 [plugins]

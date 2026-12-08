@@ -404,8 +404,17 @@ class ExampleRobolectricTest {
         ProcessBuilder("/bin/sh", "-c", "kill -$signal $pid").start().waitFor()
     }
 
-    private fun hostShell(lines: MutableList<TerminalLine>): ShellEngine {
-        val engine = ShellEngine(repository, shellPath = "/bin/sh", signaler = hostSignaler)
+    private class MemoryPtyPreference(override var experimentalEnabled: Boolean = false) : com.example.domain.pty.PtyPreference
+
+    private fun hostShell(
+        lines: MutableList<TerminalLine>,
+        pref: com.example.domain.pty.PtyPreference = MemoryPtyPreference(),
+        availability: com.example.domain.pty.PtyAvailability = com.example.domain.pty.PtyAvailability { }
+    ): ShellEngine {
+        val engine = ShellEngine(
+            repository, shellPath = "/bin/sh", signaler = hostSignaler,
+            ptyPreference = pref, ptyAvailability = availability
+        )
         engine.attachCallbacks(
             ShellSessionCallbacks(
                 onAppendLine = { synchronized(lines) { lines += it } },
@@ -494,5 +503,60 @@ class ExampleRobolectricTest {
         runBlocking { engine.submitInput("echo still-alive") }
         waitUntil { texts(lines).contains("still-alive") }
         runBlocking { engine.closeSession() }
+    }
+
+    @Test
+    fun `pty is off by default and pty run refuses until it is enabled`() {
+        val lines = mutableListOf<TerminalLine>()
+        val pref = MemoryPtyPreference()
+        val engine = hostShell(lines, pref)
+        runBlocking { engine.submitInput("pty status") }
+        assertTrue(texts(lines).any { it.contains("désactivé") })
+        runBlocking { engine.submitInput("pty run echo should-not-run") }
+        assertTrue(texts(lines).any { it.contains("pty on") })
+        assertTrue(texts(lines).none { it == "should-not-run" })
+        assertEquals(1, engine.lastExitCode.value)
+
+        runBlocking { engine.submitInput("pty on") }
+        assertTrue(pref.experimentalEnabled)
+        runBlocking { engine.submitInput("pty off") }
+        assertTrue(!pref.experimentalEnabled)
+    }
+
+    @Test
+    fun `pty run falls back to the line mode when the pty is reported unavailable`() {
+        val lines = mutableListOf<TerminalLine>()
+        val engine = hostShell(
+            lines,
+            MemoryPtyPreference(true),
+            com.example.domain.pty.PtyAvailability { throw UnsatisfiedLinkError("libtermux.so not found") }
+        )
+        runBlocking { engine.startOrResetSession("mint", StackConfigEntity(), null) }
+        runBlocking { engine.submitInput("pty run echo via-line-mode") }
+        waitUntil { texts(lines).contains("via-line-mode") }
+        assertTrue(texts(lines).any { it.contains("repli sur le mode ligne") })
+        runBlocking { engine.closeSession() }
+    }
+
+    @Test
+    fun `pty run falls back at runtime when the spawn fails and remembers the failure`() {
+        val lines = mutableListOf<TerminalLine>()
+        // Reported available, but the JVM has no libtermux: starting the session throws, as a SELinux denial would.
+        val availability = com.example.domain.pty.PtyAvailability { }
+        val engine = hostShell(lines, MemoryPtyPreference(true), availability)
+        runBlocking { engine.startOrResetSession("mint", StackConfigEntity(), null) }
+        // The PTY session is created on the main looper: keep it running (idle) while the command is submitted.
+        val worker = Thread { runBlocking { engine.submitInput("pty run echo after-spawn-failure") } }
+        worker.start()
+        awaitCondition { texts(lines).contains("after-spawn-failure") }
+        worker.join(10_000)
+        assertTrue(texts(lines).toString(), texts(lines).any { it.contains("PTY impossible à démarrer") })
+        assertTrue(availability.status() is com.example.domain.pty.PtyStatus.Unavailable)
+        runBlocking { engine.closeSession() }
+    }
+
+    @Test
+    fun `the native pty library is not loadable on the host JVM so the shared probe reports unavailable`() {
+        assertTrue(com.example.domain.pty.PtyAvailability().status() is com.example.domain.pty.PtyStatus.Unavailable)
     }
 }
