@@ -33,6 +33,8 @@ import androidx.compose.material.icons.rounded.TabletMac
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.model.DesktopEnvironment
 import com.example.model.DisplayMode
@@ -243,7 +246,7 @@ fun UsersManagerApp(
         ) {
             Column(modifier = Modifier.padding(end = 8.dp)) {
                 Text("Gestion des utilisateurs", style = MaterialTheme.typography.titleMedium)
-                Text("Comptes locaux, mots de passe et permissions sudo", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Comptes locaux et mots de passe", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Button(onClick = { showCreateDialog = true }, modifier = Modifier.testTag("add_user_button")) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -274,7 +277,7 @@ fun UsersManagerApp(
                             Column {
                                 Text(profile.fullName, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = "@${profile.username} • ${profile.role} • ${if (profile.password.isEmpty()) "Sans mot de passe" else "Protégé"}",
+                                    text = "@${profile.username} • ${if (profile.password.isEmpty()) "Sans mot de passe" else "Protégé"}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -306,27 +309,37 @@ fun UsersManagerApp(
         var username by remember { mutableStateOf("") }
         var fullName by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("") }
-        var isAdmin by remember { mutableStateOf(false) }
+        var confirmPassword by remember { mutableStateOf("") }
+        var showPassword by remember { mutableStateOf(false) }
+        var showConfirmPassword by remember { mutableStateOf(false) }
+        val passwordsMismatch = confirmPassword.isNotEmpty() && confirmPassword != password
+        val canCreate = username.isNotBlank() && password == confirmPassword
 
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
-            title = { Text("Nouveau compte Linux") },
+            title = { Text("Nouveau compte ShellDesk") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Nom complet") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Identifiant Linux (ex: dev)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(
+                    PasswordField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Mot de passe (optionnel)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        label = "Mot de passe (optionnel)",
+                        visible = showPassword,
+                        onToggleVisible = { showPassword = !showPassword },
+                        testTag = "new_user_password"
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Droits administrateur (sudo)")
-                        Switch(checked = isAdmin, onCheckedChange = { isAdmin = it })
-                    }
+                    PasswordField(
+                        value = confirmPassword,
+                        onValueChange = { confirmPassword = it },
+                        label = "Confirmer le mot de passe",
+                        visible = showConfirmPassword,
+                        onToggleVisible = { showConfirmPassword = !showConfirmPassword },
+                        isError = passwordsMismatch,
+                        errorText = "Les mots de passe ne correspondent pas",
+                        testTag = "new_user_password_confirm"
+                    )
                 }
             },
             confirmButton = {
@@ -335,18 +348,49 @@ fun UsersManagerApp(
                         viewModel.createUser(
                             username = username,
                             fullName = fullName,
-                            role = if (isAdmin) "Administrateur" else "Standard",
+                            role = "Standard",
                             password = password,
                             avatarIndex = 0
                         )
                         showCreateDialog = false
                     },
-                    enabled = username.isNotBlank()
+                    enabled = canCreate
                 ) { Text("Créer") }
             },
             dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("Annuler") } }
         )
     }
+}
+
+@Composable
+private fun PasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    visible: Boolean,
+    onToggleVisible: () -> Unit,
+    testTag: String,
+    isError: Boolean = false,
+    errorText: String? = null
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        trailingIcon = {
+            IconButton(onClick = onToggleVisible) {
+                Icon(
+                    imageVector = if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    contentDescription = if (visible) "Masquer le mot de passe" else "Afficher le mot de passe"
+                )
+            }
+        },
+        isError = isError,
+        supportingText = if (isError && errorText != null) ({ Text(errorText) }) else null,
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag(testTag)
+    )
 }
 
 @Composable
