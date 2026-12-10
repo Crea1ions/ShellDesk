@@ -1,0 +1,29 @@
+--------- beginning of main
+12-10 16:01:44.941 19863 19885 I C7PROBE : p1.file | exists=true size=5344 canExec=true
+12-10 16:01:44.959 19863 19885 I C7PROBE : p1.label | exit=0 out=u:object_r:apk_data_file:s0 /data/app/~~VlDoY0M16fm44QSq9YGScg==/com.shelldesk.desktop-TBgIbuC1wFADr78IsxRkWA==/lib/arm64/libc7hello.so
+12-10 16:01:45.081 19863 19885 I C7PROBE : p1.direct | exit=0 out=c7hello pid=19891 argc=2 exe=/data/app/~~VlDoY0M16fm44QSq9YGScg==/com.shelldesk.desktop-TBgIbuC1wFADr78IsxRkWA==/lib/arm64/libc7hello.so child-ok child exit=0
+12-10 16:01:45.206 19863 19885 I C7PROBE : p1.viaShell | exit=0 out=c7hello pid=19895 argc=2 exe=/data/app/~~VlDoY0M16fm44QSq9YGScg==/com.shelldesk.desktop-TBgIbuC1wFADr78IsxRkWA==/lib/arm64/libc7hello.so child-ok child exit=0
+12-10 16:01:45.317 19863 19885 I C7PROBE : p0.label.filesDir | exit=0 out=u:object_r:app_data_file:s0:c55,c257,c512,c768 /data/user/0/com.shelldesk.desktop/files/c7probe
+12-10 16:01:45.324 19863 19885 I C7PROBE : nativeLibraryDir | /data/app/~~VlDoY0M16fm44QSq9YGScg==/com.shelldesk.desktop-TBgIbuC1wFADr78IsxRkWA==/lib/arm64 exists=true
+12-10 16:01:45.325 19863 19885 I C7PROBE : nativeLib | libggml-base.so size=672816 canExec=true
+12-10 16:01:45.325 19863 19885 I C7PROBE : nativeLib | libc7hello.so size=5344 canExec=true
+12-10 16:01:45.325 19863 19885 I C7PROBE : nativeLib | libtermux.so size=9232 canExec=true
+12-10 16:01:45.325 19863 19885 I C7PROBE : nativeLib | libllama.so size=2756984 canExec=true
+12-10 16:01:45.325 19863 19885 I C7PROBE : nativeLib | libllama_jni.so size=43840 canExec=true
+12-10 16:01:45.326 19863 19885 I C7PROBE : nativeLib | libggml.so size=58576 canExec=true
+12-10 16:01:45.326 19863 19885 I C7PROBE : nativeLib | libandroidx.graphics.path.so size=10096 canExec=true
+12-10 16:01:45.326 19863 19885 I C7PROBE : nativeLib | libggml-cpu.so size=718384 canExec=true
+12-10 16:01:45.326 19863 19885 I C7PROBE : nativeLib | libc++_shared.so size=1292904 canExec=true
+12-10 16:01:45.326 19863 19885 I C7PROBE : nativeLib | libzstd-jni-1.5.6-6.so size=600064 canExec=true
+12-10 16:01:45.326 19863 19885 I C7PROBE : sourceDir | /data/app/~~VlDoY0M16fm44QSq9YGScg==/com.shelldesk.desktop-TBgIbuC1wFADr78IsxRkWA==/base.apk
+12-10 16:01:45.335 19863 19885 I C7PROBE : script.direct | EXEC_FAIL IOException: Cannot run program "/data/user/0/com.shelldesk.desktop/files/c7probe/hello.sh" (in directory "/data/user/0/com.shelldesk.desktop/files/c7probe"): error=13, Permission denied
+12-10 16:01:45.447 19863 19885 I C7PROBE : script.viaSh | exit=0 out=script-ok
+12-10 16:01:45.460 19863 19885 I C7PROBE : copy.setExecutable | true
+12-10 16:01:45.567 19863 19885 I C7PROBE : system.reference | exit=0 out=system-ok
+12-10 16:01:45.675 19863 19885 I C7PROBE : linker64.reference | exit=0 out=linker-system-ok
+12-10 16:01:45.678 19863 19885 I C7PROBE : copy.direct | EXEC_FAIL IOException: Cannot run program "/data/user/0/com.shelldesk.desktop/files/c7probe/toybox" (in directory "/data/user/0/com.shelldesk.desktop/files/c7probe"): error=13, Permission denied
+12-10 16:01:45.784 19863 19885 I C7PROBE : copy.viaShell | exit=126 out=/system/bin/sh: /data/user/0/com.shelldesk.desktop/files/c7probe/toybox: Permission denied
+12-10 16:01:45.897 19863 19885 I C7PROBE : copy.viaLinker64 | exit=0 out=linker-ok
+12-10 16:01:45.916 19863 19885 I C7PROBE : app.context | u:r:untrusted_app:s0:c55,c257,c512,c768
+12-10 16:01:46.049 19863 19885 I C7PROBE : child.id | exit=0 out=uid=10311(u0_a311) gid=10311(u0_a311) groups=10311(u0_a311),3003(inet),9997(everybody),20311(u0_a311_cache),50311(all_a311) context=u:r:untrusted_app:s0:c55,c257,c512,c768 u:r:untrusted_app:s0:c55,c257,c512,c768À€
+12-10 16:01:46.049 19863 19885 I C7PROBE : sdk | device=36 target=36

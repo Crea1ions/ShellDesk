@@ -18,3 +18,4 @@ local.properties
 debug.keystore
 .aistudio
 
+app/src/debug/jniLibs/

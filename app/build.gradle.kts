@@ -180,3 +180,11 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
+
+// C7/P1 (prototype) : extraire les lib*.so dans nativeLibraryDir pour la variante debug uniquement,
+// afin de mesurer l'exécution directe de binaires Bionic livrés dans l'APK. Release inchangée.
+androidComponents {
+  onVariants(selector().withBuildType("debug")) { variant ->
+    variant.packaging.jniLibs.useLegacyPackaging.set(true)
+  }
+}
